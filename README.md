@@ -18,8 +18,14 @@ npm run preview   # serve dist/ locally
 - `src/style.css`: styles
 - `src/main.js`: UI (camera, character picker, fit editor, build and download)
 - `src/core.js`: ROM handling, the game's texture format, quantizer, and the inflate safety check (no DOM)
-- `src/characters.js`: face texture ids, ROM offsets and slot sizes
-- `test/core.test.mjs`: Node tests
+- `src/headmodel.js`: reads the game's 3D head models from the ROM (no DOM)
+- `src/head3d.js`: the WebGL preview (the head from the ROM)
+- `src/characters.js`: face texture ids, ROM offsets and slot sizes, and where each character's head model is
+- `test/core.test.mjs`, `test/headmodel.test.mjs`: Node tests
+
+## The 3D preview
+
+The head in the preview is the game's own model, read from your ROM in the browser when you pick a character: each head is a compressed model file holding a node tree, N64 vertices and a Fast3D-style display list, which `src/headmodel.js` decodes into triangles with the game's texture coordinates, wrap modes and painted vertex colours. Hair, hats and glasses textures come from the ROM too. Nothing from the ROM is stored in this repository; `src/characters.js` only holds offsets, which follow the [n64decomp/007](https://github.com/n64decomp/007) file list. If a head cannot be read, the preview falls back to a generic ellipsoid head.
 
 ## Deploying to GitHub Pages
 

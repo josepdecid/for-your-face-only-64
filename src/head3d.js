@@ -1,23 +1,25 @@
-// Low-poly figure preview in a late-90s console style: tiny bilinear-filtered
+// Low-poly head preview in a late-90s console style: tiny bilinear-filtered
 // textures, per-vertex lighting, distance fog, and a low render resolution
 // scaled up with hard pixels. WebGL 1, no dependencies.
 //
-// Neither the head nor the body is the game's mesh. The head is a lathed
-// ellipsoid: the front texture wraps the front third, the side textures the
-// rest. The bodies are original stand-ins made of tapered boxes (suit, guard,
-// soldier, scientist, woman), with a procedural idle loop (breathing, weight
-// shift, looking around).
+// The head is the game's own mesh when `setModel` is given one (read from the
+// user's ROM by headmodel.js), drawn with the vertex colours the game paints in.
+// Without one it is a lathed ellipsoid: the front texture wraps the front third,
+// the side textures the rest.
 
 const VS = `
 attribute vec3 aPos;
 attribute vec3 aNrm;
 attribute vec2 aUv;
+attribute vec4 aCol;
 uniform mat4 uMvp;
 uniform mat3 uRot;
 uniform vec2 uFogRange;
 uniform float uFlat;
+uniform mediump float uModel;
 varying vec2 vUv;
 varying float vLight;
+varying vec3 vCol;
 varying float vFog;
 void main() {
   vec3 n = normalize(uRot * aNrm);
@@ -25,6 +27,12 @@ void main() {
   float d = max(dot(n, L), 0.0);
   // Flat: textures near full brightness, as their shading is painted in. Shaded: stronger light and shadow.
   vLight = mix(0.38 + 0.75 * d, 0.82 + 0.26 * d, uFlat);
+  vCol = vec3(1.0);
+  if (uModel > 0.5) {
+    // The game's head: its painted vertex colours when flat, computed light when shaded.
+    vLight = mix(0.38 + 0.75 * d, 1.0, uFlat);
+    vCol = mix(vec3(1.0), aCol.rgb, uFlat);
+  }
   vUv = aUv;
   gl_Position = uMvp * vec4(aPos, 1.0);
   vFog = clamp((gl_Position.w - uFogRange.x) / uFogRange.y, 0.0, 1.0);
@@ -34,11 +42,15 @@ const FS = `
 precision mediump float;
 uniform sampler2D uTex;
 uniform vec3 uFog;
+uniform float uModel;
 varying vec2 vUv;
 varying float vLight;
+varying vec3 vCol;
 varying float vFog;
 void main() {
-  vec3 c = texture2D(uTex, vUv).rgb * vLight;
+  vec4 t = texture2D(uTex, vUv);
+  if (uModel > 0.5 && t.a < 0.5) discard;
+  vec3 c = t.rgb * vLight * vCol;
   gl_FragColor = vec4(mix(c, uFog, vFog * 0.7), 1.0);
 }`;
 
@@ -91,31 +103,6 @@ function buildRegion(reg, width) {
   return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), uv: new Float32Array(uv), idx: new Uint16Array(idx) };
 }
 
-// A flat-shaded hexahedron: a w0×d0 rectangle at height y0 joined to a w1×d1
-// rectangle at y1, both centred on x and on z + dz. Normals point outwards.
-function taper(w0, d0, w1, d1, y0, y1, dz = 0, z0 = null, z1 = null) {
-  const zb = z0 ?? [-d0 / 2 + dz, d0 / 2 + dz], zt = z1 ?? [-d1 / 2 + dz, d1 / 2 + dz];
-  const c = [
-    [-w0 / 2, y0, zb[0]], [w0 / 2, y0, zb[0]], [w0 / 2, y0, zb[1]], [-w0 / 2, y0, zb[1]],
-    [-w1 / 2, y1, zt[0]], [w1 / 2, y1, zt[0]], [w1 / 2, y1, zt[1]], [-w1 / 2, y1, zt[1]],
-  ];
-  const mid = c.reduce((m, p) => [m[0] + p[0] / 8, m[1] + p[1] / 8, m[2] + p[2] / 8], [0, 0, 0]);
-  const quads = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
-  const pos = [], nrm = [], uv = [], idx = [];
-  for (const q of quads) {
-    const [a, b, , d] = q.map(i => c[i]);
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
-    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    const ctr = q.reduce((m, i) => [m[0] + c[i][0] / 4, m[1] + c[i][1] / 4, m[2] + c[i][2] / 4], [0, 0, 0]);
-    if (n[0] * (ctr[0] - mid[0]) + n[1] * (ctr[1] - mid[1]) + n[2] * (ctr[2] - mid[2]) < 0) n = n.map(x => -x);
-    const l = Math.hypot(...n) || 1;
-    const base = pos.length / 3;
-    for (const i of q) { pos.push(...c[i]); nrm.push(n[0] / l, n[1] / l, n[2] / l); uv.push(0.5, 0.5); }
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), uv: new Float32Array(uv), idx: new Uint16Array(idx) };
-}
-
 // ---- 4×4 matrices, column-major ----
 function mul(a, b) {
   const o = new Float32Array(16);
@@ -129,115 +116,15 @@ const chain = (...ms) => ms.reduce(mul);
 const T = (x, y, z) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
 const RX = a => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]); };
 const RY = a => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]); };
-const RZ = a => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); };
 function perspective(fovy, aspect, near, far) {
   const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
   return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
 }
 
-// ---- figure proportions, in head units (the head mesh is 2.3 tall) ----
-const SHIN = 3.4, THIGH = 3.4, FOOT = 0.5, HIP_Y = 0.6 + THIGH + SHIN + FOOT;
-const TORSO = 4.8, NECK = 0.5, UPPER_ARM = 2.9, FOREARM = 2.6;
-const HEAD_Y = HIP_Y + 0.3 + TORSO + NECK + 1.0; // head centre at rest
-
-// Original stand-in bodies, one per kind of role. Proportions are in head units;
-// colours are per body; extras are role cues attached to a joint of the pose.
-export const BODIES = {
-  suit: {
-    label: 'Suit', shoulder: 3.5, waist: 2.6, hip: 2.7, limb: 1,
-    colors: { top: [62, 68, 82], bottom: [46, 50, 60], shoe: [22, 23, 26], shirt: [214, 212, 202], accent: [118, 32, 38], thigh: 'bottom', shin: 'bottom' },
-    extras: ['collar', 'tie'],
-  },
-  guard: {
-    label: 'Guard', shoulder: 3.6, waist: 2.7, hip: 2.7, limb: 1.05,
-    colors: { top: [66, 82, 104], bottom: [40, 46, 58], shoe: [20, 20, 22], shirt: [150, 168, 190], accent: [24, 24, 26], thigh: 'bottom', shin: 'bottom' },
-    extras: ['collar', 'belt', 'cap', 'capBrim'],
-  },
-  soldier: {
-    label: 'Soldier', shoulder: 3.7, waist: 2.8, hip: 2.8, limb: 1.08,
-    colors: { top: [92, 102, 70], bottom: [80, 88, 62], shoe: [48, 36, 26], shirt: [92, 102, 70], accent: [62, 70, 48], belt: [40, 34, 26], thigh: 'bottom', shin: 'bottom' },
-    extras: ['vest', 'belt', 'helmet'],
-  },
-  scientist: {
-    label: 'Scientist', shoulder: 3.4, waist: 2.7, hip: 2.8, limb: 1,
-    colors: { top: [228, 228, 220], bottom: [88, 90, 96], shoe: [40, 30, 24], shirt: [170, 196, 222], accent: [50, 62, 96], thigh: 'bottom', shin: 'bottom' },
-    extras: ['collar', 'tie', 'coat'],
-  },
-  female: {
-    label: 'Woman', shoulder: 3.0, waist: 2.2, hip: 2.8, limb: 0.86,
-    colors: { top: [128, 52, 66], bottom: [40, 44, 66], shoe: [28, 18, 20], shirt: [128, 52, 66], accent: [128, 52, 66], thigh: 'skin', shin: 'skin' },
-    extras: ['neckline', 'skirt'],
-  },
-};
-
-// Extra parts: mesh builder (given the body), colour key, and the joint it rides on.
-const EXTRAS = {
-  collar: { joint: 'chest', color: 'shirt', mesh: () => taper(1.3, 0.2, 1.0, 0.2, TORSO - 1.6, TORSO + 0.05, 0.72) },
-  tie: { joint: 'chest', color: 'accent', mesh: () => taper(0.22, 0.12, 0.3, 0.12, TORSO - 2.6, TORSO - 0.25, 0.82) },
-  neckline: { joint: 'chest', color: 'skin', mesh: () => taper(0.15, 0.2, 1.1, 0.2, TORSO - 1.1, TORSO + 0.05, 0.72) },
-  belt: { joint: 'torso', color: 'belt', mesh: b => taper(b.waist + 0.12, 1.6, b.waist + 0.12, 1.6, -0.05, 0.4) },
-  vest: { joint: 'chest', color: 'accent', mesh: b => taper(b.waist + 0.3, 1.8, b.shoulder - 0.5, 1.9, 0.5, TORSO - 0.45) },
-  coat: { joint: 'pelvis', color: 'top', mesh: b => taper(b.hip + 0.5, 1.75, b.waist + 0.2, 1.6, -3.0, 0.35) },
-  skirt: { joint: 'pelvis', color: 'bottom', mesh: b => taper(b.hip + 0.9, 1.95, b.hip + 0.1, 1.55, -3.3, 0.3) },
-  cap: { joint: 'head', color: 'top', mesh: () => taper(1.55, 1.85, 1.65, 1.95, 0.5, 1.2, -0.05) },
-  capBrim: { joint: 'head', color: 'accent', mesh: () => taper(1.4, 0, 1.4, 0, 0.48, 0.58, 0, [0.7, 1.45], [0.7, 1.4]) },
-  helmet: { joint: 'head', color: 'accent', mesh: () => taper(1.95, 2.2, 1.15, 1.35, 0.2, 1.45, -0.05) },
-};
-
-// The meshes of one body.
-function bodyParts(b) {
-  const k = b.limb;
-  return {
-    pelvis: taper(b.hip - 0.2, 1.4, b.hip, 1.5, -0.9, 0.3),
-    torso: taper(b.waist, 1.45, b.shoulder, 1.6, 0, TORSO),
-    neck: taper(0.85, 0.85, 0.75, 0.75, -0.1, NECK + 0.1),
-    thigh: taper(0.95 * k, 1.0 * k, 1.2 * k, 1.25 * k, -THIGH, 0),
-    shin: taper(0.75 * k, 0.8 * k, 0.95 * k, 1.0 * k, -SHIN, 0),
-    foot: taper(0.9 * k, 0, 0.9 * k, 0, -FOOT, 0, 0, [-0.5, 1.35 * k], [-0.5, 0.9 * k]),
-    upperArm: taper(0.7 * k, 0.75 * k, 0.95 * k, 0.95 * k, -UPPER_ARM, 0.15),
-    forearm: taper(0.6 * k, 0.62 * k, 0.75 * k, 0.75 * k, -FOREARM, 0),
-    hand: taper(0.42 * k, 0.6 * k, 0.52 * k, 0.68 * k, -0.9, 0),
-    ...Object.fromEntries(b.extras.map(e => [e, EXTRAS[e].mesh(b)])),
-  };
-}
-
-// Where every part sits at time t (seconds): [part, colour key, matrix] triples,
-// plus the head's matrix.
-function pose(t, b) {
-  const breathe = Math.sin(t * 1.7), sway = Math.sin(t * 0.5);
-  const out = [];
-  const pelvis = chain(T(sway * 0.12, HIP_Y + breathe * 0.01, 0), RZ(sway * 0.02));
-  out.push(['pelvis', 'bottom', pelvis]);
-  for (const s of [-1, 1]) {
-    const bend = 0.04 + (s > 0 ? 0.05 : 0) * (1 + sway) / 2; // the free leg relaxes as weight shifts
-    const thigh = chain(pelvis, T(s * b.hip * 0.27, -0.6, 0), RZ(-sway * 0.02), RX(-bend));
-    const shin = chain(thigh, T(0, -THIGH, 0), RX(bend * 2));
-    const foot = chain(shin, T(0, -SHIN, 0), RX(-bend));
-    out.push(['thigh', b.colors.thigh, thigh], ['shin', b.colors.shin, shin], ['foot', 'shoe', foot]);
-  }
-  const torso = chain(pelvis, T(0, 0.3, 0), RY(Math.sin(t * 0.31) * 0.05), RX(-0.03));
-  const chest = chain(torso, T(0, breathe * 0.04, 0));
-  out.push(['torso', 'top', torso]);
-  const neck = chain(chest, T(0, TORSO, 0), RX(0.05));
-  out.push(['neck', 'skin', neck]);
-  for (const s of [-1, 1]) {
-    const shoulder = chain(chest, T(s * (b.shoulder / 2 + 0.2), TORSO - 0.35, 0), RZ(s * (0.1 + breathe * 0.012)), RX(Math.sin(t * 0.6 + s) * 0.04));
-    const fore = chain(shoulder, T(0, -UPPER_ARM, 0), RX(-0.18));
-    const hand = chain(fore, T(0, -FOREARM, 0));
-    out.push(['upperArm', 'top', shoulder], ['forearm', 'top', fore], ['hand', 'skin', hand]);
-  }
-  const look = Math.sin(t * 0.23) * 0.28 + Math.sin(t * 0.71) * 0.08;
-  const head = chain(neck, T(0, NECK + 1.0, 0), RY(look), RX(Math.sin(t * 0.4) * 0.04));
-  const joints = { pelvis, torso, chest, head };
-  for (const e of b.extras) out.push([e, EXTRAS[e].color, joints[EXTRAS[e].joint]]);
-  return { parts: out, head };
-}
-
-// Camera per view mode: what to look at, how far away, and the auto-turn swing.
-const VIEWS = {
-  figure: { focusY: HIP_Y + 0.2, dist: 34, swing: 0.7, fog: [32, 6] },
-  head: { focusY: HEAD_Y, dist: 5.2, swing: 1.25, fog: [4.4, 1.6] },
-};
+// Camera: what to look at, how far away, and the auto-turn swing. `model` overrides
+// it for the game's own heads, which are taller than the stand-in once hair and
+// hats are counted.
+const VIEW = { focusY: 0, dist: 5.2, swing: 1.25, fog: [4.4, 1.6], model: { focusY: 0.15, dist: 6.5, fog: [5.7, 2] } };
 
 export function createHeadPreview(canvas) {
   const gl = canvas.getContext('webgl', { antialias: false, alpha: true, premultipliedAlpha: true });
@@ -255,27 +142,32 @@ export function createHeadPreview(canvas) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
   gl.useProgram(prog);
   const loc = {
-    pos: gl.getAttribLocation(prog, 'aPos'), nrm: gl.getAttribLocation(prog, 'aNrm'), uv: gl.getAttribLocation(prog, 'aUv'),
+    pos: gl.getAttribLocation(prog, 'aPos'), nrm: gl.getAttribLocation(prog, 'aNrm'), uv: gl.getAttribLocation(prog, 'aUv'), col: gl.getAttribLocation(prog, 'aCol'),
     mvp: gl.getUniformLocation(prog, 'uMvp'), rot: gl.getUniformLocation(prog, 'uRot'),
     tex: gl.getUniformLocation(prog, 'uTex'), fog: gl.getUniformLocation(prog, 'uFog'), fogRange: gl.getUniformLocation(prog, 'uFogRange'), flat: gl.getUniformLocation(prog, 'uFlat'),
+    model: gl.getUniformLocation(prog, 'uModel'),
   };
 
   const buf = (data, target = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); return b; };
-  const mesh = g => ({ pos: buf(g.pos), nrm: buf(g.nrm), uv: buf(g.uv), idx: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length });
+  const mesh = g => ({ pos: buf(g.pos), nrm: buf(g.nrm), uv: buf(g.uv), col: g.col ? buf(g.col) : null, idx: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length });
+  const freeMesh = m => { for (const b of [m.pos, m.nrm, m.uv, m.col, m.idx]) if (b) gl.deleteBuffer(b); };
   let shape = { ...HEAD_DEFAULTS };
   const headMeshes = regions(shape.wrap).map(r => ({ ...mesh(buildRegion(r, shape.width)), tex: gl.createTexture() }));
   // Rebuild the head's geometry in place, keeping its textures.
   function reshape() {
     regions(shape.wrap).forEach((r, i) => {
       const m = headMeshes[i];
-      for (const b of [m.pos, m.nrm, m.uv, m.idx]) gl.deleteBuffer(b);
+      freeMesh(m);
       Object.assign(m, mesh(buildRegion(r, shape.width)));
     });
   }
-  const bodyMeshes = Object.fromEntries(Object.entries(BODIES).map(([key, b]) =>
-    [key, Object.fromEntries(Object.entries(bodyParts(b)).map(([k, g]) => [k, mesh(g)]))]));
+  // The game's own head, when there is one: parts drawn each with its texture, by image id.
+  let modelParts = [];
+  const modelTex = new Map(), modelWrap = new Map();
 
-  function upload(tex, img) {
+  // `wrapS`/`wrapT` are the N64's wrap flags (0 repeat, 1 mirror, 2 clamp). WebGL 1
+  // only repeats power-of-two sizes, so other sizes clamp.
+  function upload(tex, img, wrapS = 2, wrapT = 2) {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, img.w, img.h, 0, gl.RGBA, gl.UNSIGNED_BYTE,
@@ -283,35 +175,38 @@ export function createHeadPreview(canvas) {
     // Bilinear filtering on a tiny texture: the classic soft console look.
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const pot = n => (n & (n - 1)) === 0;
+    const mode = (flag, n) => !pot(n) || flag === 2 ? gl.CLAMP_TO_EDGE : flag === 1 ? gl.MIRRORED_REPEAT : gl.REPEAT;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, mode(wrapS, img.w));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, mode(wrapT, img.h));
   }
   const solid = rgb => { const t = gl.createTexture(); upload(t, { w: 1, h: 1, rgba: new Uint8Array([...rgb, 255]) }); return t; };
-  // One 1×1 texture per colour of every body, plus the skin colour shared by all.
-  const bodyTex = Object.fromEntries(Object.entries(BODIES).map(([key, b]) => [key, Object.fromEntries(
-    ['top', 'bottom', 'shoe', 'shirt', 'accent'].map(k => [k, solid(b.colors[k])]).concat([['belt', solid(b.colors.belt || [24, 22, 20])]]))]));
-  const skinTex = solid([200, 160, 130]);
+  const plainTex = solid([96, 90, 86]);  // for a part whose texture was not given
 
-  let yaw = 0, pitch = -0.08, hasTex = false, visible = true, dragging = null, idleSince = 0, view = VIEWS.head, body = 'suit';
+  let yaw = 0, pitch = -0.08, hasTex = false, visible = true, dragging = null, idleSince = 0, cam = VIEW;
   const t0 = performance.now();
 
   function frame(now) {
     if (visible && hasTex) draw(now);
     requestAnimationFrame(frame);
   }
-  function drawMesh(m, tex, model, viewProj, cull) {
+  function drawMesh(m, tex, model, viewProj, cull, isModel = false) {
     gl.uniformMatrix4fv(loc.mvp, false, mul(viewProj, model));
     gl.uniformMatrix3fv(loc.rot, false, new Float32Array([model[0], model[1], model[2], model[4], model[5], model[6], model[8], model[9], model[10]]));
+    gl.uniform1f(loc.model, isModel ? 1 : 0);
     if (cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     for (const [l, b, n] of [[loc.pos, m.pos, 3], [loc.nrm, m.nrm, 3], [loc.uv, m.uv, 2]]) {
       gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 0, 0);
     }
+    if (m.col) { gl.bindBuffer(gl.ARRAY_BUFFER, m.col); gl.enableVertexAttribArray(loc.col); gl.vertexAttribPointer(loc.col, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
+    else { gl.disableVertexAttribArray(loc.col); gl.vertexAttrib4f(loc.col, 1, 1, 1, 1); }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.idx);
     gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
   }
   function draw(now) {
     const t = (now - t0) / 1000;
+    const view = modelParts.length ? { ...cam, ...cam.model } : cam;
     if (!dragging && now - idleSince > 1500) {
       // Swing left and right so both sides of the head come into view.
       const target = Math.sin(t * 0.7) * view.swing;
@@ -323,20 +218,19 @@ export function createHeadPreview(canvas) {
     gl.enable(gl.DEPTH_TEST);
     gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
     const camera = chain(perspective(0.55, canvas.width / canvas.height, 0.5, 80), T(0, 0.05, -view.dist));
-    // The figure turns about a vertical axis through the point the camera looks at.
+    // The head turns about a vertical axis through the point the camera looks at.
     const world = chain(RX(pitch), RY(yaw), T(0, -view.focusY, 0));
     gl.uniform3f(loc.fog, 0.03, 0.09, 0.1);
     gl.uniform1f(loc.flat, shape.flat);
     gl.uniform2f(loc.fogRange, view.fog[0], view.fog[1]);
     gl.uniform1i(loc.tex, 0);
     gl.activeTexture(gl.TEXTURE0);
-    const P = pose(t, BODIES[body]), meshes = bodyMeshes[body], tex = bodyTex[body];
-    for (const [name, color, m] of P.parts) drawMesh(meshes[name], color === 'skin' ? skinTex : tex[color], mul(world, m), camera, false);
-    const head = mul(world, P.head);
-    for (const m of headMeshes) drawMesh(m, m.tex, head, camera, true);
+    const head = world;
+    if (modelParts.length) for (const m of modelParts) drawMesh(m, modelTex.get(m.texId) || plainTex, head, camera, m.cull, true);
+    else for (const m of headMeshes) drawMesh(m, m.tex, head, camera, true);
   }
 
-  // Drag to turn the figure.
+  // Drag to turn the head.
   canvas.addEventListener('pointerdown', ev => { dragging = { x: ev.clientX, yaw }; canvas.setPointerCapture(ev.pointerId); });
   canvas.addEventListener('pointermove', ev => { if (dragging) yaw = dragging.yaw + (ev.clientX - dragging.x) * 0.012; });
   const end = () => { dragging = null; idleSince = performance.now(); };
@@ -347,34 +241,34 @@ export function createHeadPreview(canvas) {
   requestAnimationFrame(frame);
 
   return {
-    // Each texture: { w, h, rgba } with rows top to bottom. `skin` is an [r, g, b]
-    // colour for the neck and hands; without it, the front texture's centre is used.
-    setTextures(front, left, right, skin) {
+    // Each texture: { w, h, rgba } with rows top to bottom. `byId` (a Map of image id -> texture) is what the game's head is drawn with,
+    // when `setModel` has given one.
+    setTextures(front, left, right, byId) {
       upload(headMeshes[0].tex, front);
       upload(headMeshes[1].tex, left || front);
       upload(headMeshes[2].tex, right || left || front);
-      upload(skinTex, { w: 1, h: 1, rgba: new Uint8Array([...(skin || centreColour(front)).map(v => Math.round(Math.min(255, Math.max(0, v)))), 255]) });
+      if (byId) for (const [id, img] of byId) {
+        if (!modelTex.has(id)) modelTex.set(id, gl.createTexture());
+        const [ws, wt] = modelWrap.get(id) || [2, 2];
+        upload(modelTex.get(id), img, ws, wt);
+      }
       hasTex = true;
     },
-    // 'figure' (whole body) or 'head' (close-up).
-    setView(mode) { view = VIEWS[mode] || VIEWS.head; },
+    // The game's head: { parts: [{ tex, cullBack, pos, nrm, uv, col, idx }] } from
+    // headmodel.js's buildHead, or null to go back to the stand-in head.
+    setModel(model) {
+      for (const m of modelParts) freeMesh(m);
+      modelParts = model ? model.parts.map(p => ({ ...mesh(p), texId: p.tex, cull: p.cullBack })) : [];
+      modelWrap.clear();
+      if (model) for (const p of model.parts) modelWrap.set(p.tex, [p.wrapS, p.wrapT]);
+    },
+    // Whether the game's head is what is being drawn.
+    hasModel() { return modelParts.length > 0; },
     // { wrap, width, flat }: any subset; see HEAD_DEFAULTS.
     setHeadShape(s) {
       const geo = (s.wrap != null && s.wrap !== shape.wrap) || (s.width != null && s.width !== shape.width);
       shape = { ...shape, ...s };
       if (geo) reshape();
     },
-    // One of the keys of BODIES.
-    setBody(key) { if (BODIES[key]) body = key; },
   };
-}
-
-function centreColour(img) {
-  let r = 0, g = 0, b = 0, n = 0;
-  for (let y = Math.floor(img.h * 0.45); y < Math.floor(img.h * 0.7); y++) for (let x = Math.floor(img.w * 0.3); x < Math.ceil(img.w * 0.7); x++) {
-    const i = (y * img.w + x) * 4;
-    if (img.rgba[i + 3] < 128) continue;
-    r += img.rgba[i]; g += img.rgba[i + 1]; b += img.rgba[i + 2]; n++;
-  }
-  return n ? [r / n, g / n, b / n] : [200, 160, 130];
 }

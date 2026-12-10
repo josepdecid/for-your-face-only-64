@@ -1,7 +1,8 @@
 import './style.css';
 import { GE } from './characters.js';
 import { decodeTexture, encodeTexture, normalizeRom, checkRomHeader, allTextures } from './core.js';
-import { createHeadPreview, BODIES, HEAD_DEFAULTS } from './head3d.js';
+import { readHeadModel, buildHead, decodeExtraTexture } from './headmodel.js';
+import { createHeadPreview, HEAD_DEFAULTS } from './head3d.js';
 
 const $ = id => document.getElementById(id);
 const SC = 8; // editor works at 8x the texture resolution
@@ -21,7 +22,6 @@ const S = {
   assign: new Map([['James Bond', firstFace.id]]), // character name -> subject id; the selected characters
   src: new Map(),  // texture id -> 'front' | 'side' | 'keep', when the user picked one
   fits: new Map(), // `${subject}:${source}:${texture}` -> fit
-  body: new Map(), // character name -> preview body, when the user picked one
   curChar: null, current: null,
   ghost: false, px: false,
 };
@@ -30,13 +30,6 @@ const faceById = id => S.faces.find(f => f.id === id);
 const activeFace = () => faceById(S.active);
 const charFace = ch => faceById(S.assign.get(ch.name));
 const hasPhoto = f => !!(f && (f.front || f.side));
-
-// Which stand-in body the 3D preview puts a character's head on. These are
-// original figures, not the game's models: the user can pick any of them.
-const FEMALE = new Set(['Natalya', 'Xenia', 'Mayday', 'Mandy', 'Marion', 'Sally', 'Vivien']);
-function bodyFor(ch) {
-  return S.body.get(ch.name) ?? (FEMALE.has(ch.name) ? 'female' : ch.group === 'main' ? 'suit' : 'guard');
-}
 
 // Every texture of a character, fronts first.
 function texList(ch) {
@@ -53,10 +46,52 @@ function srcFor(e, face) {
   return s !== 'keep' && face && face[s] ? s : 'keep';
 }
 
-// 3D figure preview (optional: skipped if WebGL is unavailable)
+// 3D head preview (optional: skipped if WebGL is unavailable)
 let head = null;
 try { head = createHeadPreview($('head3d')); } catch (e) { console.warn('3D preview disabled:', e); }
 if (!head) $('monitor').classList.add('off');
+
+// The game's own head model for a character, read from the user's ROM the first
+// time it is shown: { model, extras }. `extras` holds the textures a head uses
+// besides the character's own (hair, hats), by image id. null if the ROM has no
+// readable head for them, in which case the preview falls back to a stand-in.
+const headCache = new Map();
+const PLAIN = { w: 1, h: 1, rgba: new Uint8ClampedArray([96, 90, 86, 255]) };
+function gameHead(ch) {
+  if (!S.rom) return null;
+  if (!headCache.has(ch.name)) {
+    let found = null;
+    try {
+      const own = texList(ch).map(e => e.t[0]);
+      const model = buildHead(readHeadModel(S.rom, GE.models[ch.model]), own);
+      if (model.parts.length) {
+        const extras = new Map();
+        for (const id of model.textures) {
+          if (own.includes(id)) continue;
+          const at = GE.extra.find(x => x[0] === id);
+          extras.set(id, (at && decodeExtraTexture(S.rom, at[1])) || PLAIN);
+        }
+        found = { model, extras };
+      }
+    } catch (e) { console.warn(`No 3D head for ${ch.name}:`, e); }
+    headCache.set(ch.name, found);
+  }
+  return headCache.get(ch.name);
+}
+let shownHead;  // the cache entry the preview is showing, to know when to swap
+function showHead(ch) {
+  const gh = gameHead(ch);
+  if (gh !== shownHead) {
+    shownHead = gh;
+    head.setModel(gh ? gh.model : null);
+    // The shape sliders only shape the stand-in head.
+    for (const id of ['hWrapL', 'hWidthL']) $(id).hidden = !!gh;
+    $('headHint').textContent = gh
+      ? "Click a texture to edit it. The head is the game's own model, read from your ROM."
+      : "Click a texture to edit it. The head is a stand-in, not the game's model; the textures are exact. Compare with the game in an emulator and use “Match the game” to bring the two closer.";
+  }
+  return gh;
+}
 
 function unlock(id) { $(id).classList.remove('locked'); }
 function status(el, msg, kind) { el.textContent = msg; el.className = 'status' + (kind ? ' ' + kind : ''); }
@@ -88,6 +123,7 @@ async function loadRom(file) {
     }
     const hash = await sha1hex(rom);
     S.rom = rom; S.orig = orig; S.romName = file.name.replace(/\.[^.]+$/, '');
+    headCache.clear(); shownHead = undefined;
     const conv = format !== 'z64' ? ` Converted from .${format} byte order.` : '';
     if (hash === GE.sha1) status(st, `Verified: original GoldenEye 007 cartridge (US v1.0).${conv}`, 'ok');
     else status(st, `GoldenEye 007 (US) detected. It isn't byte-identical to the original release (perhaps already patched here), but every face texture was found.${conv}`, 'warn');
@@ -433,9 +469,7 @@ function renderTexList() {
   }
 }
 function syncTextureFields() {
-  const c = cur(), sel = $('srcSel'), bs = $('bodySel');
-  bs.disabled = !c || !head;
-  if (c) bs.value = bodyFor(c.ch);
+  const c = cur(), sel = $('srcSel');
   syncFaceSelect();
   sel.disabled = !c;
   for (const opt of sel.options) opt.disabled = !!c && opt.value !== 'keep' && !c.face[opt.value];
@@ -469,8 +503,6 @@ $('faceSel').onchange = ev => {
   S.assign.set(S.curChar, +ev.target.value);
   syncCards(); renderSubjects(); refreshEditor();
 };
-for (const [k, b] of Object.entries(BODIES)) $('bodySel').append(new Option(b.label, k));
-$('bodySel').onchange = ev => { if (S.curChar == null) return; S.body.set(S.curChar, ev.target.value); scheduleDraw(); };
 $('srcSel').onchange = ev => { if (S.current == null) return; S.src.set(S.current, ev.target.value); refreshEditor(); };
 
 // controls
@@ -532,14 +564,6 @@ const ghostOff = () => { if (S.ghost) { S.ghost = false; scheduleDraw(); } };
 ghostBtn.addEventListener('pointerdown', ghostOn);
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(e => ghostBtn.addEventListener(e, ghostOff));
 $('pxBtn').onclick = () => { S.px = !S.px; $('pxBtn').textContent = S.px ? 'Smooth view' : 'Pixel view'; scheduleDraw(); };
-for (const [id, mode] of [['viewFigure', 'figure'], ['viewHead', 'head']]) {
-  $(id).onclick = () => {
-    if (head) head.setView(mode);
-    $('bodyPick').hidden = mode !== 'figure';
-    for (const b of [$('viewFigure'), $('viewHead')]) { const on = b.id === id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
-  };
-}
-
 // Stand-in head shape, so the preview can be brought closer to what the game shows.
 const headShape = { ...HEAD_DEFAULTS };
 for (const [id, key, fmt] of [['hWrap', 'wrap', v => `±${v}°`], ['hWidth', 'width', v => Math.round(v * 100) + '%']]) {
@@ -703,7 +727,6 @@ function charResults(ch, scFor) {
     const rgba = ref ? skinShift(o.rgba, ref.origMean, ref.userMean, face.adj.skin) : o.rgba;
     res.set(e.t[0], { src: 'keep', hi: null, fin: rgba, w: o.w, h: o.h, changed: rgba !== o.rgba });
   }
-  res.skin = ref?.userMean || null;
   return res;
 }
 
@@ -740,12 +763,13 @@ function drawEditor() {
     const r = all.get(+cv.dataset.id);
     if (r) cv.getContext('2d').putImageData(new ImageData(r.fin, r.w, r.h), 0, 0);
   }
-  // 3D figure
+  // 3D head
   if (head) {
     const tex = t => { const r = all.get(t[0]); return { w: r.w, h: r.h, rgba: r.fin }; };
     const sides = c.ch.sides.map(tex);
-    head.setBody(bodyFor(c.ch));
-    head.setTextures(tex(c.ch.front[0]), sides[0], sides[1] || sides[0], all.skin);
+    const gh = showHead(c.ch);
+    const byId = gh && new Map([...gh.extras, ...texList(c.ch).map(e => [e.t[0], tex(e.t)])]);
+    head.setTextures(tex(c.ch.front[0]), sides[0], sides[1] || sides[0], byId);
   }
 }
 

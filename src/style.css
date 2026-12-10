@@ -376,8 +376,6 @@ input[type=file] { display: none; }
 .calib label:last-child { grid-template-columns: 76px minmax(0, 1fr); }
 .calib output { text-align: right; font: 700 11px var(--mono); color: var(--ink); }
 .calib select { padding: 2px 4px; border: 1px solid rgba(42, 33, 22, .45); border-radius: 2px; background: rgba(255, 252, 240, .7); font: 12px var(--typewriter); color: var(--ink); }
-.bodypick { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--ink-soft); }
-.bodypick select { padding: 3px 6px; border: 1px solid rgba(42, 33, 22, .45); border-radius: 2px; background: rgba(255, 252, 240, .7); font: 13px var(--typewriter); color: var(--ink); }
 .preview h3 { margin-top: 16px; }
 .texlist { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 .tex { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 4px 2px; border: 2px solid transparent; border-radius: 3px; background: none; cursor: pointer; font: 11px/1.15 var(--typewriter); color: var(--ink); }
