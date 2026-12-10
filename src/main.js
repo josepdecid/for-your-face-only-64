@@ -1,18 +1,59 @@
 import './style.css';
 import { GE } from './characters.js';
 import { decodeTexture, encodeTexture, normalizeRom, checkRomHeader, allTextures } from './core.js';
-import { createHeadPreview } from './head3d.js';
+import { createHeadPreview, BODIES, HEAD_DEFAULTS } from './head3d.js';
 
 const $ = id => document.getElementById(id);
+const SC = 8; // editor works at 8x the texture resolution
+const PREVIEW_SC = 4; // textures that aren't being edited are previewed at 4x
+
+// A subject is one person: a front photo, an optional side (profile) photo,
+// and their own colour settings, since each photo has its own lighting.
+let faceSeq = 0;
+function newFace() {
+  const id = ++faceSeq;
+  return { id, name: `Subject ${id}`, front: null, side: null, adj: { b: 0, c: 0, sat: 0, w: 0, tone: 0.2, skin: 0.7 } };
+}
+const firstFace = newFace();
 const S = {
-  rom: null, romName: 'GoldenEye 007', orig: new Map(), photo: null,
-  selected: new Set(['James Bond']), fits: new Map(), current: null,
-  adj: { b: 0, c: 0, sat: 0, w: 0, tone: 0.2, skin: 0.7 },
+  rom: null, romName: 'GoldenEye 007', orig: new Map(),
+  faces: [firstFace], active: firstFace.id, shotSide: 'front',
+  assign: new Map([['James Bond', firstFace.id]]), // character name -> subject id; the selected characters
+  src: new Map(),  // texture id -> 'front' | 'side' | 'keep', when the user picked one
+  fits: new Map(), // `${subject}:${source}:${texture}` -> fit
+  body: new Map(), // character name -> preview body, when the user picked one
+  curChar: null, current: null,
   ghost: false, px: false,
 };
-const SC = 8; // editor works at 8x the texture resolution
+const CHAR = new Map(GE.chars.map(c => [c.name, c]));
+const faceById = id => S.faces.find(f => f.id === id);
+const activeFace = () => faceById(S.active);
+const charFace = ch => faceById(S.assign.get(ch.name));
+const hasPhoto = f => !!(f && (f.front || f.side));
 
-// 3D head preview (optional: skipped if WebGL is unavailable)
+// Which stand-in body the 3D preview puts a character's head on. These are
+// original figures, not the game's models: the user can pick any of them.
+const FEMALE = new Set(['Natalya', 'Xenia', 'Mayday', 'Mandy', 'Marion', 'Sally', 'Vivien']);
+function bodyFor(ch) {
+  return S.body.get(ch.name) ?? (FEMALE.has(ch.name) ? 'female' : ch.group === 'main' ? 'suit' : 'guard');
+}
+
+// Every texture of a character, fronts first.
+function texList(ch) {
+  return [
+    ...ch.front.map((t, i) => ({ t, kind: 'front', label: ch.front.length > 1 ? `Face ${i + 1}` : 'Face' })),
+    ...ch.sides.map((t, i) => ({ t, kind: 'side', label: `Side ${i + 1}` })),
+  ];
+}
+// What a texture is made from: the subject's 'front' or 'side' photo, or 'keep'
+// (the original, recoloured). Falls back to 'keep' when that photo is missing.
+function wantedSrc(e) { return S.src.get(e.t[0]) ?? e.kind; }
+function srcFor(e, face) {
+  const s = wantedSrc(e);
+  return s !== 'keep' && face && face[s] ? s : 'keep';
+}
+
+// 3D figure preview (optional: skipped if WebGL is unavailable)
 let head = null;
 try { head = createHeadPreview($('head3d')); } catch (e) { console.warn('3D preview disabled:', e); }
 if (!head) $('monitor').classList.add('off');
@@ -51,15 +92,105 @@ async function loadRom(file) {
     if (hash === GE.sha1) status(st, `Verified: original GoldenEye 007 cartridge (US v1.0).${conv}`, 'ok');
     else status(st, `GoldenEye 007 (US) detected. It isn't byte-identical to the original release (perhaps already patched here), but every face texture was found.${conv}`, 'warn');
     buildGrids(); unlock('s2'); unlock('s3');
-    if (S.photo) { unlock('s4'); unlock('s5'); refreshEditor(); }
+    renderSubjects(); syncCards();
+    if (S.faces.some(hasPhoto)) { unlock('s4'); unlock('s5'); refreshEditor(); }
   } catch (e) { status(st, e.message, 'err'); }
 }
 
-// ---------- step 2: photo ----------
+// ---------- step 2: subjects and photos ----------
 const video = $('video'), guide = $('guide');
 let stream = null;
 // Face landmarks inside the 1:2 capture box, measured from the game's front-face textures.
 const LM = { eyes: 0.51, mouth: 0.69, cx: 0.5, cy: 0.53, rx: 0.36, ry: 0.28, boxH: 0.92 };
+
+// A small canvas with a subject's photo (front if there is one), or an empty frame.
+function faceThumb(face, w = 24, h = 48) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'), p = face && (face.front || face.side);
+  g.fillStyle = '#11161a'; g.fillRect(0, 0, w, h);
+  if (p) { g.imageSmoothingQuality = 'high'; g.drawImage(p, 0, 0, w, h); }
+  else { g.fillStyle = '#5b6a70'; g.font = `bold ${Math.round(w * 0.6)}px ui-monospace, monospace`; g.textAlign = 'center'; g.fillText('?', w / 2, h * 0.62); }
+  return c;
+}
+
+// The subject chips, in step 2 (with "New subject") and step 3 (to pick who you're assigning).
+function renderSubjects() {
+  for (const [el, withAdd] of [[$('subjects'), true], [$('subjects3'), false]]) {
+    el.innerHTML = '';
+    for (const f of S.faces) {
+      const b = document.createElement('button');
+      b.className = 'chip' + (f.id === S.active ? ' on' : '');
+      b.setAttribute('aria-pressed', f.id === S.active);
+      const nm = document.createElement('span'); nm.textContent = f.name;
+      const n = [...S.assign.values()].filter(id => id === f.id).length;
+      const sub = document.createElement('small');
+      sub.textContent = withAdd ? (f.front ? (f.side ? 'front + side' : 'front') : f.side ? 'side' : 'no photo') : `${n} target${n === 1 ? '' : 's'}`;
+      const txt = document.createElement('span'); txt.className = 'txt'; txt.append(nm, sub);
+      b.append(faceThumb(f), txt);
+      b.onclick = () => { S.active = f.id; renderSubjects(); renderShots(); };
+      el.append(b);
+    }
+    if (withAdd) {
+      const add = document.createElement('button'); add.className = 'chip add'; add.textContent = '+ New subject';
+      add.onclick = () => {
+        const f = newFace(); S.faces.push(f); S.active = f.id;
+        setShotSide('front');
+        renderSubjects(); renderShots(); syncCards(); syncFaceSelect();
+        status($('photoStatus'), `${f.name} added. Take or load their front photo, then assign them to characters in step 3.`, 'ok');
+        $('faceName').focus(); $('faceName').select();
+      };
+      el.append(add);
+    }
+  }
+}
+
+function renderShots() {
+  const f = activeFace();
+  for (const fig of document.querySelectorAll('.shots .polaroid')) {
+    const side = fig.dataset.side, c = fig.querySelector('canvas'), g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height);
+    if (f[side]) g.drawImage(f[side], 0, 0);
+    fig.classList.toggle('on', side === S.shotSide);
+    fig.classList.toggle('empty', !f[side]);
+  }
+  $('faceName').value = f.name;
+  $('faceDel').disabled = S.faces.length < 2;
+}
+
+function setShotSide(side) {
+  S.shotSide = side;
+  for (const [id, sd] of [['takeFront', 'front'], ['takeSide', 'side']]) {
+    $(id).classList.toggle('on', sd === side); $(id).setAttribute('aria-pressed', sd === side);
+  }
+  $('camHint').textContent = side === 'front'
+    ? "Face the camera straight on in even light. Put your eyes on the upper line, your mouth on the lower line, and your face inside the oval. There's a 3-second countdown."
+    : "Optional. Turn your head 90° to your right so the camera sees your left ear, keeping your eyes and mouth on the same lines. Used for the side textures of the head.";
+  renderShots();
+}
+$('takeFront').onclick = () => setShotSide('front');
+$('takeSide').onclick = () => setShotSide('side');
+for (const fig of document.querySelectorAll('.shots .polaroid')) {
+  fig.addEventListener('click', ev => { if (!ev.target.closest('.clear')) setShotSide(fig.dataset.side); });
+  fig.querySelector('.clear').onclick = () => {
+    activeFace()[fig.dataset.side] = null;
+    renderShots(); renderSubjects(); syncCards(); refreshEditor();
+  };
+}
+$('faceName').addEventListener('input', ev => {
+  activeFace().name = ev.target.value.trim() || `Subject ${S.active}`;
+  renderSubjects(); syncCards(); syncFaceSelect(); refreshEditorTabs();
+});
+$('faceName').addEventListener('change', renderShots);
+$('faceDel').onclick = () => {
+  if (S.faces.length < 2) return;
+  const f = activeFace();
+  S.faces = S.faces.filter(x => x !== f);
+  for (const [name, id] of [...S.assign]) if (id === f.id) S.assign.delete(name);
+  for (const k of [...S.fits.keys()]) if (k.startsWith(f.id + ':')) S.fits.delete(k);
+  S.active = S.faces[0].id;
+  renderSubjects(); renderShots(); syncCards(); refreshEditor();
+  status($('photoStatus'), `${f.name} removed, along with their targets.`, 'ok');
+};
 
 $('camStart').onclick = async () => {
   const ps = $('photoStatus');
@@ -94,13 +225,23 @@ function drawGuideLoop() {
     g.fillStyle = 'rgba(0,8,4,.6)';
     g.beginPath(); g.rect(0, 0, r.width, r.height); g.rect(b.x + b.w, b.y, -b.w, b.h); g.fill('evenodd');
     g.strokeStyle = 'rgba(160,255,200,.55)'; g.lineWidth = 1; g.strokeRect(b.x, b.y, b.w, b.h);
-    g.strokeStyle = '#f2c14e'; g.lineWidth = 2;
-    g.beginPath(); g.ellipse(b.x + b.w * LM.cx, b.y + b.h * LM.cy, b.w * LM.rx, b.h * LM.ry, 0, 0, Math.PI * 2); g.stroke();
+    g.font = 'bold 12px ui-monospace, Menlo, monospace';
+    if (S.shotSide === 'front') {
+      g.strokeStyle = '#f2c14e'; g.lineWidth = 2;
+      g.beginPath(); g.ellipse(b.x + b.w * LM.cx, b.y + b.h * LM.cy, b.w * LM.rx, b.h * LM.ry, 0, 0, Math.PI * 2); g.stroke();
+    } else {
+      // Profile: an ear marker in the middle of the head, and a reminder which way to turn.
+      g.strokeStyle = '#f2c14e'; g.lineWidth = 2;
+      g.beginPath(); g.ellipse(b.x + b.w * 0.5, b.y + b.h * 0.58, b.w * 0.09, b.h * 0.07, 0, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = '#f2c14e'; g.textAlign = 'center';
+      g.fillText('PROFILE · EAR HERE', b.x + b.w / 2, b.y + b.h * 0.58 + b.h * 0.07 + 16);
+      g.textAlign = 'start';
+    }
     g.setLineDash([6, 5]); g.strokeStyle = 'rgba(160,255,200,.9)';
     for (const [yy, label] of [[LM.eyes, 'eyes'], [LM.mouth, 'mouth']]) {
       const y = b.y + b.h * yy;
       g.beginPath(); g.moveTo(b.x + b.w * 0.08, y); g.lineTo(b.x + b.w * 0.92, y); g.stroke();
-      g.fillStyle = 'rgba(200,255,220,.95)'; g.font = 'bold 12px ui-monospace, Menlo, monospace'; g.fillText(label.toUpperCase(), b.x + b.w + 8, y + 4);
+      g.fillStyle = 'rgba(200,255,220,.95)'; g.fillText(label.toUpperCase(), b.x + b.w + 8, y + 4);
     }
     g.setLineDash([]);
   }
@@ -120,8 +261,11 @@ $('camShoot').onclick = () => {
     const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
     // The preview is mirrored for comfort; the photo is captured unmirrored (as others see you).
     g.drawImage(video, b.x, b.y, b.w, b.h, 0, 0, 400, 800);
-    stopCamera();
-    setPhoto(c, 'Photo taken. The camera is off. Retake any time.');
+    const keepGoing = S.shotSide === 'front' && !activeFace().side;
+    setPhoto(c);
+    // Straight on to the optional profile shot, with the camera still running.
+    if (keepGoing) { setShotSide('side'); $('camShoot').disabled = false; }
+    else stopCamera();
   }, 1000);
 };
 function stopCamera() {
@@ -144,18 +288,22 @@ $('photoFile').addEventListener('change', ev => {
     g.drawImage(img, (400 - img.width * s) / 2, (800 - img.height * s) / 2, img.width * s, img.height * s);
     URL.revokeObjectURL(url);
     if (stream) stopCamera();
-    setPhoto(c, 'Photo loaded. Use step 4 to zoom and line it up.');
+    setPhoto(c);
   };
   img.onerror = () => { URL.revokeObjectURL(url); status($('photoStatus'), 'Could not read that image.', 'err'); };
   img.src = url;
   ev.target.value = '';
 });
 
-function setPhoto(c, msg) {
-  S.photo = c;
-  const g = $('shot').getContext('2d'); g.clearRect(0, 0, 400, 800); g.drawImage(c, 0, 0);
+function setPhoto(c) {
+  const f = activeFace(), side = S.shotSide;
+  f[side] = c;
+  renderShots(); renderSubjects(); syncCards();
+  const msg = side === 'front'
+    ? (f.side ? `${f.name}: front photo saved.` : `${f.name}: front photo saved. A side photo is optional: it's used for the side textures of the head.`)
+    : `${f.name}: side photo saved. Side textures now use it; you can change that per texture in step 4.`;
   status($('photoStatus'), msg, 'ok');
-  unlock('s4'); unlock('s5');
+  if (S.rom) { unlock('s4'); unlock('s5'); }
   refreshEditor();
 }
 
@@ -172,95 +320,211 @@ function buildGrids() {
     for (const ch of GE.chars.filter(c => c.group === grp)) {
       const card = document.createElement('div'); card.className = 'card';
       const cv = texCanvas(ch.front[0][0]);
+      const who = document.createElement('span'); who.className = 'who';
       const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = ch.name;
       const sub = document.createElement('div'); sub.className = 'sub';
-      sub.textContent = ch.front.length > 1 ? `${ch.front.length} face textures` : '';
-      card.append(cv, nm, sub);
-      card.onclick = () => { S.selected.has(ch.name) ? S.selected.delete(ch.name) : S.selected.add(ch.name); syncCards(); refreshEditor(); };
+      card.append(cv, who, nm, sub);
+      card.onclick = () => {
+        // Assign the highlighted subject; clicking a character that already has them removes it.
+        if (S.assign.get(ch.name) === S.active) S.assign.delete(ch.name); else S.assign.set(ch.name, S.active);
+        syncCards(); refreshEditor();
+      };
       card.dataset.name = ch.name;
       el.append(card);
     }
   }
   syncCards();
 }
-function syncCards() { document.querySelectorAll('.card').forEach(c => c.classList.toggle('on', S.selected.has(c.dataset.name))); }
-$('selMain').onclick = () => { S.selected = new Set(GE.chars.filter(c => c.group === 'main').map(c => c.name)); syncCards(); refreshEditor(); };
-$('selAll').onclick = () => { S.selected = new Set(GE.chars.map(c => c.name)); syncCards(); refreshEditor(); };
-$('selNone').onclick = () => { S.selected.clear(); syncCards(); refreshEditor(); };
+function syncCards() {
+  const many = S.faces.length > 1;
+  document.querySelectorAll('.card').forEach(c => {
+    const ch = CHAR.get(c.dataset.name), f = charFace(ch);
+    c.classList.toggle('on', !!f);
+    c.dataset.stamp = f && many ? f.name : 'Target';
+    const who = c.querySelector('.who'); who.innerHTML = '';
+    if (f) who.append(faceThumb(f, 20, 40));
+    const n = ch.front.length + ch.sides.length;
+    c.querySelector('.sub').textContent = f && many ? `${f.name}` : `${n} texture${n === 1 ? '' : 's'}`;
+  });
+  if ($('subjects3').childElementCount) {
+    // keep the target counts on the step-3 chips current
+    const chips = $('subjects3').querySelectorAll('.chip');
+    S.faces.forEach((f, i) => {
+      const n = [...S.assign.values()].filter(id => id === f.id).length;
+      if (chips[i]) chips[i].querySelector('small').textContent = `${n} target${n === 1 ? '' : 's'}`;
+    });
+  }
+}
+function assignAll(chars) { for (const c of chars) S.assign.set(c.name, S.active); syncCards(); refreshEditor(); }
+$('selMain').onclick = () => assignAll(GE.chars.filter(c => c.group === 'main'));
+$('selAll').onclick = () => assignAll(GE.chars);
+$('selRandom').onclick = () => {
+  const ids = S.faces.filter(hasPhoto).map(f => f.id);
+  if (!ids.length) { status($('photoStatus'), 'Take at least one photo first.', 'err'); return; }
+  // Shuffle so every subject gets a fair share before anyone repeats.
+  const order = GE.chars.map(c => c.name).sort(() => Math.random() - 0.5);
+  order.forEach((name, i) => S.assign.set(name, ids[i % ids.length]));
+  syncCards(); refreshEditor();
+};
+$('selNone').onclick = () => { S.assign.clear(); syncCards(); refreshEditor(); };
 
 // ---------- step 4: editor ----------
-function defaultFit(w, h) {
-  if (h >= 2 * w) return { t: { x: 0, y: 0, s: 1, r: 0, flip: false }, m: { cx: 0.5, cy: 0.55, rx: 0.40, ry: 0.29, f: 0.35 } };
+function defaultFit(w, h, src) {
+  if (h >= 2 * w) {
+    // A profile replaces more of the texture than a front face does.
+    const m = src === 'side' ? { cx: 0.5, cy: 0.52, rx: 0.46, ry: 0.36, f: 0.35 } : { cx: 0.5, cy: 0.55, rx: 0.40, ry: 0.29, f: 0.35 };
+    return { t: { x: 0, y: 0, s: 1, sx: 1, sy: 1, r: 0, flip: false }, m };
+  }
   // square textures: keep the photo's aspect, centre the face
   const s = 0.85, photoH = 2 * s; // in units of texture width (= height here)
-  return { t: { x: 0, y: -(LM.cy - 0.5) * photoH, s, r: 0, flip: false }, m: { cx: 0.5, cy: 0.5, rx: 0.42, ry: 0.42, f: 0.35 } };
+  return { t: { x: 0, y: -(LM.cy - 0.5) * photoH, s, sx: 1, sy: 1, r: 0, flip: false }, m: { cx: 0.5, cy: 0.5, rx: 0.42, ry: 0.42, f: 0.35 } };
 }
-function fitFor(id) {
-  if (!S.fits.has(id)) { const o = S.orig.get(id); S.fits.set(id, defaultFit(o.w, o.h)); }
-  return S.fits.get(id);
+function getFit(face, src, id) {
+  const k = `${face.id}:${src}:${id}`;
+  if (!S.fits.has(k)) { const o = S.orig.get(id); S.fits.set(k, defaultFit(o.w, o.h, src)); }
+  return S.fits.get(k);
 }
-function selectedChars() { return GE.chars.filter(c => S.selected.has(c.name)); }
-function selectedFronts() {
-  const seen = new Map();
-  for (const c of selectedChars()) for (const t of c.front) if (!seen.has(t[0])) seen.set(t[0], { t, ch: c });
-  return [...seen.values()];
+function selectedChars() { return GE.chars.filter(c => S.assign.has(c.name)); }
+
+// What the editor is working on: character, subject, texture and its fit (null when it keeps the original).
+function cur() {
+  const ch = S.curChar != null && CHAR.get(S.curChar), face = ch && charFace(ch);
+  const e = face && texList(ch).find(e => e.t[0] === S.current);
+  if (!e) return null;
+  const src = srcFor(e, face);
+  return { ch, face, e, src, fit: src === 'keep' ? null : getFit(face, src, e.t[0]) };
+}
+
+function refreshEditorTabs() {
+  const tabs = $('tabs'), chars = selectedChars(), many = S.faces.length > 1;
+  tabs.innerHTML = '';
+  if (!chars.length) { tabs.textContent = 'Pick at least one character in step 3.'; return; }
+  for (const ch of chars) {
+    const b = document.createElement('button');
+    const label = document.createElement('span'); label.textContent = ch.name.replace(/ \(.*\)/, '');
+    b.append(texCanvas(ch.front[0][0]), label);
+    if (many) { const w = document.createElement('small'); w.textContent = charFace(ch).name; b.append(w); }
+    b.classList.toggle('on', ch.name === S.curChar);
+    b.onclick = () => { S.curChar = ch.name; S.current = ch.front[0][0]; refreshEditor(); };
+    tabs.append(b);
+  }
+}
+function syncFaceSelect() {
+  const sel = $('faceSel'), c = cur();
+  sel.innerHTML = '';
+  for (const f of S.faces) sel.append(new Option(f.name + (hasPhoto(f) ? '' : ' (no photo)'), f.id));
+  sel.disabled = !c;
+  if (c) sel.value = c.face.id;
+}
+function renderTexList() {
+  const el = $('texList'), c = cur();
+  el.innerHTML = '';
+  if (!c) return;
+  for (const e of texList(c.ch)) {
+    const b = document.createElement('button');
+    b.className = 'tex' + (e.t[0] === S.current ? ' on' : '');
+    const cv = document.createElement('canvas'); cv.dataset.id = e.t[0];
+    const o = S.orig.get(e.t[0]); cv.width = o.w; cv.height = o.h; cv.style.height = (64 * o.h / o.w) + 'px';
+    const lb = document.createElement('span'), src = srcFor(e, c.face);
+    lb.innerHTML = `${e.label}<small>${{ front: 'front photo', side: 'side photo', keep: 'original' }[src]}</small>`;
+    b.append(cv, lb);
+    b.onclick = () => { S.current = e.t[0]; refreshEditor(); };
+    el.append(b);
+  }
+}
+function syncTextureFields() {
+  const c = cur(), sel = $('srcSel'), bs = $('bodySel');
+  bs.disabled = !c || !head;
+  if (c) bs.value = bodyFor(c.ch);
+  syncFaceSelect();
+  sel.disabled = !c;
+  for (const opt of sel.options) opt.disabled = !!c && opt.value !== 'keep' && !c.face[opt.value];
+  const hint = $('srcHint');
+  if (!c) { hint.textContent = ''; }
+  else {
+    sel.value = c.src;
+    const wanted = wantedSrc(c.e);
+    hint.textContent = c.src === 'keep'
+      ? (wanted !== 'keep'
+        ? `${c.face.name} has no ${wanted} photo, so this texture keeps the original art, recoloured to the subject's skin. Add one in step 2 or pick another source.`
+        : "This texture keeps the original art, recoloured to the subject's skin by “Recolour skin to mine”.")
+      : c.e.kind === 'side' && c.src === 'front'
+        ? 'Some side textures are close to a front view; the front photo can fit them better than a profile.'
+        : '';
+  }
+  $('fsPhoto').disabled = $('fsBlend').disabled = !c || !c.fit;
 }
 
 function refreshEditor() {
-  if (!S.rom || !S.photo) return;
-  const fronts = selectedFronts(), tabs = $('tabs');
-  tabs.innerHTML = '';
-  if (!fronts.length) { S.current = null; tabs.textContent = 'Pick at least one character in step 3.'; drawEditor(); return; }
-  if (!fronts.some(f => f.t[0] === S.current)) S.current = fronts[0].t[0];
-  fronts.forEach(({ t, ch }) => {
-    const b = document.createElement('button');
-    const cv = texCanvas(t[0]);
-    const extra = ch.front.length > 1 ? ' ' + (ch.front.indexOf(t) + 1) : '';
-    b.append(cv, document.createTextNode(ch.name.replace(/ \(.*\)/, '') + extra));
-    b.classList.toggle('on', t[0] === S.current);
-    b.onclick = () => { S.current = t[0]; refreshEditor(); };
-    tabs.append(b);
-  });
-  syncControls(); drawEditor();
+  if (!S.rom) return;
+  const chars = selectedChars();
+  if (!chars.some(c => c.name === S.curChar)) S.curChar = chars.length ? chars[0].name : null;
+  const ch = S.curChar != null ? CHAR.get(S.curChar) : null;
+  if (ch && !texList(ch).some(e => e.t[0] === S.current)) S.current = ch.front[0][0];
+  if (!ch) S.current = null;
+  refreshEditorTabs(); renderTexList(); syncTextureFields(); syncControls(); drawEditor();
 }
+$('faceSel').onchange = ev => {
+  if (S.curChar == null) return;
+  S.assign.set(S.curChar, +ev.target.value);
+  syncCards(); renderSubjects(); refreshEditor();
+};
+for (const [k, b] of Object.entries(BODIES)) $('bodySel').append(new Option(b.label, k));
+$('bodySel').onchange = ev => { if (S.curChar == null) return; S.body.set(S.curChar, ev.target.value); scheduleDraw(); };
+$('srcSel').onchange = ev => { if (S.current == null) return; S.src.set(S.current, ev.target.value); refreshEditor(); };
 
 // controls
+const fitPart = k => () => cur()?.fit?.[k];
+const adj = () => cur()?.face.adj;
 const CTRL = [
-  ['tS', () => fitFor(S.current).t, 's', v => v.toFixed(2) + '×'],
-  ['tR', () => fitFor(S.current).t, 'r', v => v.toFixed(1) + '°'],
-  ['mRx', () => fitFor(S.current).m, 'rx', v => Math.round(v * 200) + '%'],
-  ['mRy', () => fitFor(S.current).m, 'ry', v => Math.round(v * 200) + '%'],
-  ['mCy', () => fitFor(S.current).m, 'cy', v => Math.round(v * 100) + '%'],
-  ['mF', () => fitFor(S.current).m, 'f', v => Math.round(v * 100) + '%'],
-  ['aB', () => S.adj, 'b', v => (v > 0 ? '+' : '') + Math.round(v * 100)],
-  ['aC', () => S.adj, 'c', v => (v > 0 ? '+' : '') + Math.round(v * 100)],
-  ['aSat', () => S.adj, 'sat', v => (v > 0 ? '+' : '') + Math.round(v * 100)],
-  ['aW', () => S.adj, 'w', v => (v > 0 ? '+' : '') + Math.round(v * 100)],
-  ['aTone', () => S.adj, 'tone', v => Math.round(v * 100) + '%'],
-  ['aSkin', () => S.adj, 'skin', v => Math.round(v * 100) + '%'],
+  ['tS', fitPart('t'), 's', v => v.toFixed(2) + '×'],
+  ['tSx', fitPart('t'), 'sx', v => Math.round(v * 100) + '%'],
+  ['tSy', fitPart('t'), 'sy', v => Math.round(v * 100) + '%'],
+  ['tR', fitPart('t'), 'r', v => v.toFixed(1) + '°'],
+  ['mRx', fitPart('m'), 'rx', v => Math.round(v * 200) + '%'],
+  ['mRy', fitPart('m'), 'ry', v => Math.round(v * 200) + '%'],
+  ['mCy', fitPart('m'), 'cy', v => Math.round(v * 100) + '%'],
+  ['mF', fitPart('m'), 'f', v => Math.round(v * 100) + '%'],
+  ['aB', adj, 'b', v => (v > 0 ? '+' : '') + Math.round(v * 100)],
+  ['aC', adj, 'c', v => (v > 0 ? '+' : '') + Math.round(v * 100)],
+  ['aSat', adj, 'sat', v => (v > 0 ? '+' : '') + Math.round(v * 100)],
+  ['aW', adj, 'w', v => (v > 0 ? '+' : '') + Math.round(v * 100)],
+  ['aTone', adj, 'tone', v => Math.round(v * 100) + '%'],
+  ['aSkin', adj, 'skin', v => Math.round(v * 100) + '%'],
 ];
 for (const [id, obj, key, fmt] of CTRL) {
   $(id).addEventListener('input', ev => {
-    if (S.current == null && !id.startsWith('a')) return;
-    obj()[key] = parseFloat(ev.target.value); $(id + 'o').textContent = fmt(obj()[key]); scheduleDraw();
+    const o = obj(); if (!o) return;
+    o[key] = parseFloat(ev.target.value); $(id + 'o').textContent = fmt(o[key]); scheduleDraw();
   });
 }
 function syncControls() {
   for (const [id, obj, key, fmt] of CTRL) {
-    if (S.current == null && !id.startsWith('a')) continue;
-    $(id).value = obj()[key]; $(id + 'o').textContent = fmt(obj()[key]);
+    const o = obj();
+    $(id).disabled = !o;
+    if (o) { $(id).value = o[key]; $(id + 'o').textContent = fmt(o[key]); }
   }
 }
-$('flipBtn').onclick = () => { if (S.current == null) return; const t = fitFor(S.current).t; t.flip = !t.flip; scheduleDraw(); };
-$('resetBtn').onclick = () => { if (S.current == null) return; S.fits.delete(S.current); syncControls(); scheduleDraw(); };
+$('flipBtn').onclick = () => { const c = cur(); if (!c?.fit) return; c.fit.t.flip = !c.fit.t.flip; scheduleDraw(); };
+$('resetBtn').onclick = () => {
+  const c = cur(); if (!c?.fit) return;
+  S.fits.delete(`${c.face.id}:${c.src}:${c.e.t[0]}`); syncControls(); scheduleDraw();
+};
 $('copyBtn').onclick = () => {
-  if (S.current == null) return;
-  const src = fitFor(S.current), so = S.orig.get(S.current);
-  for (const { t } of selectedFronts()) {
-    const o = S.orig.get(t[0]);
-    if (o.w === so.w && o.h === so.h) S.fits.set(t[0], JSON.parse(JSON.stringify(src)));
+  const c = cur(); if (!c?.fit) return;
+  const so = S.orig.get(c.e.t[0]);
+  let n = 0;
+  for (const ch of selectedChars()) {
+    const face = charFace(ch);
+    if (face !== c.face) continue;
+    for (const e of texList(ch)) {
+      const o = S.orig.get(e.t[0]);
+      if (e.t[0] === c.e.t[0] || srcFor(e, face) !== c.src || o.w !== so.w || o.h !== so.h) continue;
+      S.fits.set(`${face.id}:${c.src}:${e.t[0]}`, structuredClone(c.fit)); n++;
+    }
   }
-  status($('buildStatus'), 'Fit copied to every selected face of the same size.', 'ok');
+  status($('buildStatus'), n ? `Fit copied to ${n} more texture${n === 1 ? '' : 's'} made from ${c.face.name}'s ${c.src} photo.` : `No other selected texture of this size uses ${c.face.name}'s ${c.src} photo.`, n ? 'ok' : 'warn');
+  renderTexList(); scheduleDraw();
 };
 const ghostBtn = $('ghostBtn');
 const ghostOn = ev => { ev.preventDefault(); S.ghost = true; scheduleDraw(); };
@@ -268,28 +532,53 @@ const ghostOff = () => { if (S.ghost) { S.ghost = false; scheduleDraw(); } };
 ghostBtn.addEventListener('pointerdown', ghostOn);
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(e => ghostBtn.addEventListener(e, ghostOff));
 $('pxBtn').onclick = () => { S.px = !S.px; $('pxBtn').textContent = S.px ? 'Smooth view' : 'Pixel view'; scheduleDraw(); };
+for (const [id, mode] of [['viewFigure', 'figure'], ['viewHead', 'head']]) {
+  $(id).onclick = () => {
+    if (head) head.setView(mode);
+    $('bodyPick').hidden = mode !== 'figure';
+    for (const b of [$('viewFigure'), $('viewHead')]) { const on = b.id === id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  };
+}
+
+// Stand-in head shape, so the preview can be brought closer to what the game shows.
+const headShape = { ...HEAD_DEFAULTS };
+for (const [id, key, fmt] of [['hWrap', 'wrap', v => `±${v}°`], ['hWidth', 'width', v => Math.round(v * 100) + '%']]) {
+  $(id).value = headShape[key]; $(id + 'o').textContent = fmt(headShape[key]);
+  $(id).addEventListener('input', ev => {
+    headShape[key] = parseFloat(ev.target.value); $(id + 'o').textContent = fmt(headShape[key]);
+    if (head) head.setHeadShape({ [key]: headShape[key] });
+  });
+}
+$('hLight').value = String(headShape.flat);
+$('hLight').onchange = ev => { headShape.flat = +ev.target.value; if (head) head.setHeadShape({ flat: headShape.flat }); };
+if (!head) for (const id of ['hWrap', 'hWidth', 'hLight']) $(id).disabled = true;
 
 // drag & zoom on the editor
 const wrap = $('editWrap');
 let drag = null;
 wrap.addEventListener('pointerdown', ev => {
-  if (S.current == null) return;
+  const t = cur()?.fit?.t; if (!t) return;
   wrap.setPointerCapture(ev.pointerId); wrap.classList.add('dragging');
-  const t = fitFor(S.current).t; drag = { x: ev.clientX, y: ev.clientY, tx: t.x, ty: t.y };
+  drag = { x: ev.clientX, y: ev.clientY, tx: t.x, ty: t.y, t };
 });
 wrap.addEventListener('pointermove', ev => {
   if (!drag) return;
-  const r = wrap.getBoundingClientRect(), t = fitFor(S.current).t;
-  t.x = drag.tx + (ev.clientX - drag.x) / r.width;
-  t.y = drag.ty + (ev.clientY - drag.y) / r.height;
+  const r = wrap.getBoundingClientRect();
+  drag.t.x = drag.tx + (ev.clientX - drag.x) / r.width;
+  drag.t.y = drag.ty + (ev.clientY - drag.y) / r.height;
   scheduleDraw();
 });
 ['pointerup', 'pointercancel'].forEach(e => wrap.addEventListener(e, () => { drag = null; wrap.classList.remove('dragging'); }));
 wrap.addEventListener('wheel', ev => {
-  if (S.current == null) return;
+  const t = cur()?.fit?.t; if (!t) return;
   ev.preventDefault();
-  const t = fitFor(S.current).t;
-  t.s = Math.min(3, Math.max(0.4, t.s * Math.exp(-ev.deltaY * 0.0015)));
+  // Shift: stretch wider/narrower. Alt: taller/shorter. Plain: zoom.
+  // (Some browsers report Shift+wheel as horizontal scrolling, hence deltaX.)
+  const d = Math.exp(-(ev.deltaY || ev.deltaX) * 0.0015);
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  if (ev.shiftKey) t.sx = clamp(t.sx * d, 0.6, 1.6);
+  else if (ev.altKey) t.sy = clamp(t.sy * d, 0.6, 1.6);
+  else t.s = clamp(t.s * d, 0.4, 3);
   syncControls(); scheduleDraw();
 }, { passive: false });
 
@@ -306,18 +595,18 @@ function adjustPx(r, g, b, A, ratio) {
   r += A.w * 25; b -= A.w * 25;
   return [r, g, b];
 }
-// Photo layer (with feathered mask as alpha) at hi-res.
-function photoLayer(id) {
-  const o = S.orig.get(id), F = fitFor(id), W = o.w * SC, H = o.h * SC;
+// Photo layer (with feathered mask as alpha) at W×H.
+function photoLayer(photo, F, W, H) {
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingQuality = 'high';
   g.save();
   g.translate(W / 2 + F.t.x * W, H / 2 + F.t.y * H);
   g.rotate(F.t.r * Math.PI / 180);
   g.scale(F.t.flip ? -1 : 1, 1);
-  const pw = W * F.t.s, ph = pw * S.photo.height / S.photo.width;
-  g.drawImage(S.photo, -pw / 2, -ph / 2, pw, ph);
+  // Zoom scales both ways; the stretches act along the photo's own axes, after rotation.
+  const pw = W * F.t.s * F.t.sx, ph = W * F.t.s * F.t.sy * photo.height / photo.width;
+  g.drawImage(photo, -pw / 2, -ph / 2, pw, ph);
   g.restore();
   g.globalCompositeOperation = 'destination-in';
   g.save();
@@ -353,12 +642,12 @@ function skinShift(rgba, origMean, userMean, amount) {
   }
   return out;
 }
-// Full composite for one front texture. Returns hi-res and final (w×h) RGBA plus tone info.
-function compose(id) {
-  const o = S.orig.get(id), F = fitFor(id), W = o.w * SC, H = o.h * SC, A = S.adj;
-  const layer = photoLayer(id);
+// Composite a photo onto one texture at sc× resolution. Returns hi-res and final (w×h) RGBA plus tone info.
+function compose(id, photo, F, A, sc) {
+  const o = S.orig.get(id), W = o.w * sc, H = o.h * sc;
+  const layer = photoLayer(photo, F, W, H);
   // stats at texture resolution
-  const small = boxDown(layer, W, H, SC);
+  const small = boxDown(layer, W, H, sc);
   const origMean = regionMean(o.rgba, o.w, o.h, F.m, 128);
   const photoMean = regionMean(small, o.w, o.h, F.m, 230);
   let ratio = [1, 1, 1];
@@ -368,7 +657,7 @@ function compose(id) {
   const base = skinShift(o.rgba, origMean, userMean, A.skin);
   const hi = new Uint8ClampedArray(W * H * 4);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = (y * W + x) * 4, bi = (((y / SC) | 0) * o.w + ((x / SC) | 0)) * 4;
+    const i = (y * W + x) * 4, bi = (((y / sc) | 0) * o.w + ((x / sc) | 0)) * 4;
     const a = layer[i + 3] / 255;
     if (a > 0) {
       const p = adjustPx(layer[i], layer[i + 1], layer[i + 2], A, ratio);
@@ -376,7 +665,7 @@ function compose(id) {
     } else { hi[i] = base[bi]; hi[i + 1] = base[bi + 1]; hi[i + 2] = base[bi + 2]; }
     hi[i + 3] = base[bi + 3]; // keep the game's transparency exactly
   }
-  const fin = boxDown(hi, W, H, SC);
+  const fin = boxDown(hi, W, H, sc);
   for (let i = 3; i < fin.length; i += 4) fin[i] = o.rgba[i];
   return { hi, fin, w: o.w, h: o.h, origMean, userMean };
 }
@@ -393,24 +682,47 @@ function boxDown(src, W, H, f) {
   }
   return out;
 }
-function sidesFor(frontId) {
-  const ch = selectedChars().find(c => c.front.some(t => t[0] === frontId));
-  return ch ? ch.sides.map(t => t[0]) : [];
+// Final pixels for every texture of a character, keyed by texture id.
+// Photo-based textures go first: the first of them sets the skin tone that the
+// textures keeping their original art are recoloured towards.
+// `scFor(id)` gives the working resolution of each photo-based texture.
+function charResults(ch, scFor) {
+  const face = charFace(ch), list = texList(ch), res = new Map();
+  if (!face) return res;
+  let ref = null;
+  for (const e of list) {
+    const src = srcFor(e, face); if (src === 'keep') continue;
+    const r = compose(e.t[0], face[src], getFit(face, src, e.t[0]), face.adj, scFor(e.t[0]));
+    r.src = src; r.changed = true;
+    if (!ref && r.userMean) ref = r;
+    res.set(e.t[0], r);
+  }
+  for (const e of list) {
+    if (res.has(e.t[0])) continue;
+    const o = S.orig.get(e.t[0]);
+    const rgba = ref ? skinShift(o.rgba, ref.origMean, ref.userMean, face.adj.skin) : o.rgba;
+    res.set(e.t[0], { src: 'keep', hi: null, fin: rgba, w: o.w, h: o.h, changed: rgba !== o.rgba });
+  }
+  res.skin = ref?.userMean || null;
+  return res;
 }
 
 function drawEditor() {
-  const ec = $('editCanvas'), ov = $('editOverlay'), rc = $('resultCanvas'), sp = $('sidesPreview');
+  const ec = $('editCanvas'), ov = $('editOverlay');
   const og = ov.getContext('2d'); og.clearRect(0, 0, ov.width, ov.height);
-  if (S.current == null || !S.photo) { ec.getContext('2d').clearRect(0, 0, ec.width, ec.height); sp.innerHTML = ''; return; }
-  const id = S.current, o = S.orig.get(id), F = fitFor(id);
-  const res = compose(id);
+  const c = cur();
+  if (!c) { ec.getContext('2d').clearRect(0, 0, ec.width, ec.height); return; }
+  const id = c.e.t[0], o = S.orig.get(id), F = c.fit;
+  const all = charResults(c.ch, tid => tid === id ? SC : PREVIEW_SC), res = all.get(id);
   // main view
   ec.width = o.w * SC; ec.height = o.h * SC;
   ov.width = ec.width; ov.height = ec.height;
   wrap.style.height = (256 * o.h / o.w) + 'px';
-  ec.classList.toggle('px', S.px);
+  wrap.classList.toggle('static', !F);
+  const pixel = S.px || !res.hi;
+  ec.classList.toggle('px', pixel);
   const g = ec.getContext('2d');
-  if (S.px) {
+  if (pixel) {
     const t = document.createElement('canvas'); t.width = o.w; t.height = o.h;
     t.getContext('2d').putImageData(new ImageData(res.fin, o.w, o.h), 0, 0);
     g.imageSmoothingEnabled = false; g.clearRect(0, 0, ec.width, ec.height); g.drawImage(t, 0, 0, ec.width, ec.height);
@@ -419,30 +731,29 @@ function drawEditor() {
     og.globalAlpha = 0.55; og.imageSmoothingEnabled = false;
     og.drawImage(texCanvas(id), 0, 0, ov.width, ov.height); og.globalAlpha = 1;
   }
-  og.setLineDash([5, 4]); og.strokeStyle = 'rgba(179,38,30,.9)'; og.lineWidth = 1.5;
-  og.beginPath(); og.ellipse(F.m.cx * ov.width, F.m.cy * ov.height, F.m.rx * ov.width, F.m.ry * ov.height, 0, 0, Math.PI * 2); og.stroke();
-  // result preview
-  rc.width = o.w; rc.height = o.h; rc.style.height = (64 * o.h / o.w) + 'px';
-  rc.getContext('2d').putImageData(new ImageData(res.fin, o.w, o.h), 0, 0);
-  // sides preview
-  sp.innerHTML = '';
-  const sides = [];
-  for (const sid of sidesFor(id)) {
-    const so = S.orig.get(sid), c = document.createElement('canvas');
-    const rgba = skinShift(so.rgba, res.origMean, res.userMean, S.adj.skin);
-    c.width = so.w; c.height = so.h; c.style.height = (64 * so.h / so.w) + 'px';
-    c.getContext('2d').putImageData(new ImageData(rgba, so.w, so.h), 0, 0);
-    sp.append(c);
-    sides.push({ w: so.w, h: so.h, rgba });
+  if (F) {
+    og.setLineDash([5, 4]); og.strokeStyle = 'rgba(179,38,30,.9)'; og.lineWidth = 1.5;
+    og.beginPath(); og.ellipse(F.m.cx * ov.width, F.m.cy * ov.height, F.m.rx * ov.width, F.m.ry * ov.height, 0, 0, Math.PI * 2); og.stroke();
   }
-  if (head) head.setTextures({ w: o.w, h: o.h, rgba: res.fin }, sides[0], sides[1] || sides[0]);
+  // every texture of this character
+  for (const cv of $('texList').querySelectorAll('canvas')) {
+    const r = all.get(+cv.dataset.id);
+    if (r) cv.getContext('2d').putImageData(new ImageData(r.fin, r.w, r.h), 0, 0);
+  }
+  // 3D figure
+  if (head) {
+    const tex = t => { const r = all.get(t[0]); return { w: r.w, h: r.h, rgba: r.fin }; };
+    const sides = c.ch.sides.map(tex);
+    head.setBody(bodyFor(c.ch));
+    head.setTextures(tex(c.ch.front[0]), sides[0], sides[1] || sides[0], all.skin);
+  }
 }
 
 // ---------- step 5: build ----------
 let dlUrl = null;
 $('buildBtn').onclick = async () => {
   const st = $('buildStatus'), log = $('log'), btn = $('buildBtn'), dl = $('dlLink');
-  if (!S.rom || !S.photo) return;
+  if (!S.rom) return;
   if (typeof CompressionStream === 'undefined') { status(st, 'This browser lacks CompressionStream. Please use a current Chrome, Edge, Firefox or Safari.', 'err'); return; }
   const chars = selectedChars();
   if (!chars.length) { status(st, 'Pick at least one character in step 3.', 'err'); return; }
@@ -454,31 +765,20 @@ $('buildBtn').onclick = async () => {
   try {
     let count = 0;
     for (const ch of chars) {
-      let firstRes = null;
-      for (const t of ch.front) {
-        const [id, off, slot, w, h] = t;
-        const res = compose(id);
-        if (!firstRes) firstRes = res;
-        if (done.has(id)) continue;
-        const enc = await encodeTexture(res.fin, w, h, S.orig.get(id).flags, slot);
+      const face = charFace(ch);
+      if (!hasPhoto(face)) { L(`${ch.name.padEnd(22)} skipped: ${face.name} has no photo`); continue; }
+      const res = charResults(ch, () => SC);
+      for (const e of texList(ch)) {
+        const [id, off, slot, w, h] = e.t, r = res.get(id);
+        if (!r.changed || done.has(id)) continue;
+        const enc = await encodeTexture(r.fin, w, h, S.orig.get(id).flags, slot);
         out.set(enc.bytes, off); out.fill(0, off + enc.bytes.length, off + slot);
         done.add(id); count++;
-        L(`${ch.name.padEnd(22)} face  0x${id.toString(16)}  ${enc.bytes.length}/${slot} bytes, ${enc.colors} colours`);
-      }
-      if (S.adj.skin > 0 && firstRes) {
-        for (const t of ch.sides) {
-          const [id, off, slot, w, h] = t;
-          if (done.has(id)) continue;
-          const so = S.orig.get(id);
-          const rgba = skinShift(so.rgba, firstRes.origMean, firstRes.userMean, S.adj.skin);
-          const enc = await encodeTexture(rgba, w, h, so.flags, slot);
-          out.set(enc.bytes, off); out.fill(0, off + enc.bytes.length, off + slot);
-          done.add(id); count++;
-          L(`${ch.name.padEnd(22)} side  0x${id.toString(16)}  ${enc.bytes.length}/${slot} bytes, ${enc.colors} colours`);
-        }
+        L(`${ch.name.padEnd(22)} ${e.label.toLowerCase().padEnd(6)} 0x${id.toString(16)}  ${r.src.padEnd(5)} ${enc.bytes.length}/${slot} bytes, ${enc.colors} colours`);
       }
       await new Promise(r => setTimeout(r, 0));
     }
+    if (!count) throw new Error('nothing to patch. Give the selected characters a subject with a photo.');
     // Final self-check: every patched slot must decode from the finished ROM.
     const tex = allTextures();
     for (const id of done) decodeTexture(out, tex.get(id)[1]);
@@ -492,4 +792,5 @@ $('buildBtn').onclick = async () => {
   } finally { btn.disabled = false; }
 };
 
+renderSubjects(); setShotSide('front');
 window.addEventListener('pagehide', () => { if (stream) stopCamera(); });

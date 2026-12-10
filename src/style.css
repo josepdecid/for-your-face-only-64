@@ -208,7 +208,7 @@ input[type=file] { display: none; }
 .slot:hover .cart, .slot.over .cart { transform: translateY(6px); }
 
 /* ---------- FILE 02: surveillance camera ---------- */
-.cam { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 22px; align-items: start; }
+.cam { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 22px; align-items: start; }
 .stage {
   position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: #020403;
   box-shadow: 0 0 0 6px #1b1f22, 0 0 0 8px #33393d, 0 10px 24px rgba(0, 0, 0, .5);
@@ -249,6 +249,55 @@ input[type=file] { display: none; }
 .polaroid figcaption { position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-soft); }
 .shot { display: block; width: 100%; aspect-ratio: 1 / 2; background: #11161a; }
 
+/* subjects: one chip per person, in step 2 and step 3 */
+.subjects { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+.subjects.compact { margin: 0; }
+.chip {
+  display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; cursor: pointer; text-align: left;
+  background: var(--paper); border: 2px solid transparent; border-radius: 3px; color: var(--ink);
+  font: 13px/1.2 var(--typewriter); box-shadow: 0 1px 0 #fff inset, 0 4px 8px rgba(0, 0, 0, .25);
+}
+.chip canvas { width: 20px; height: 40px; image-rendering: auto; background: #11161a; flex: none; }
+.chip .txt { display: flex; flex-direction: column; }
+.chip small { font-size: 10px; color: var(--ink-soft); letter-spacing: .04em; }
+.chip.on { border-color: var(--stamp-red); box-shadow: 0 1px 0 #fff inset, 0 0 0 2px rgba(179, 38, 30, .25), 0 4px 8px rgba(0, 0, 0, .25); }
+.chip.add { padding: 10px 14px; background: transparent; border: 2px dashed var(--manila-edge); box-shadow: none; color: var(--ink-soft); }
+.chip.add:hover { border-color: var(--ink-soft); color: var(--ink); }
+.chip:focus-visible, .seg button:focus-visible, .tex:focus-visible { outline: 3px solid var(--gold-2); outline-offset: 2px; }
+.assign { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.assign > span { font: 700 12px var(--typewriter); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-soft); }
+
+/* segmented switch (front / side photo, figure / head view) */
+.seg { display: inline-flex; border-radius: 999px; padding: 3px; background: #23272b; box-shadow: 0 2px 4px rgba(0, 0, 0, .35) inset; }
+.seg button {
+  padding: 6px 14px; border: 0; border-radius: 999px; cursor: pointer; background: transparent; color: #aab4b8;
+  font: 900 italic 12px/1 var(--display); text-transform: uppercase; letter-spacing: .04em;
+}
+.seg button.on { background: linear-gradient(180deg, var(--gold-1), var(--gold-2) 60%, var(--gold-3)); color: #2a1d00; }
+.seg.tiny button { padding: 3px 8px; font-size: 9px; }
+
+/* the active subject's dossier: code name and both photos */
+.dossier { display: flex; flex-direction: column; gap: 14px; }
+.codename { display: grid; gap: 4px; font: 700 11px var(--typewriter); letter-spacing: .18em; text-transform: uppercase; color: var(--ink-soft); }
+.codename input, .ctrls select {
+  width: 100%; padding: 6px 8px; border: 1px solid rgba(42, 33, 22, .45); border-radius: 2px; background: rgba(255, 252, 240, .7);
+  font: 15px var(--typewriter); color: var(--ink); letter-spacing: 0; text-transform: none;
+}
+.ctrls select { padding: 3px 6px; font-size: 13px; }
+.shots { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding-top: 12px; }
+.shots .polaroid { padding: 6px 6px 26px; cursor: pointer; transition: box-shadow .12s, transform .12s; }
+.shots .polaroid:nth-child(2) { transform: rotate(-2deg); }
+.shots .polaroid.on { box-shadow: 0 0 0 3px var(--stamp-red), 0 10px 18px rgba(0, 0, 0, .35); }
+.shots .polaroid.empty .shot { opacity: .55; }
+.shots .polaroid figcaption { bottom: 5px; font-size: 11px; }
+.shots .polaroid figcaption small { font-size: 9px; letter-spacing: .06em; text-transform: none; }
+.polaroid .clear {
+  position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  background: rgba(20, 16, 12, .7); color: #fff; font: 700 15px/22px var(--mono); z-index: 3;
+}
+.polaroid.empty .clear { display: none; }
+#faceDel { align-self: flex-start; }
+
 /* ---------- FILE 03: target ID photos ---------- */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 18px 14px; padding-top: 8px; }
 .card {
@@ -263,8 +312,10 @@ input[type=file] { display: none; }
 .card .nm { margin-top: 6px; font-size: 13px; line-height: 1.2; color: var(--ink); }
 .card .sub { font-size: 10px; color: var(--ink-soft); letter-spacing: .04em; }
 .card.on { outline: 2px solid var(--stamp-red); outline-offset: 2px; }
+.card .who { position: absolute; top: 3px; right: 3px; line-height: 0; }
+.card .who canvas { width: 20px; height: 40px; aspect-ratio: auto; image-rendering: auto; box-shadow: 0 0 0 2px var(--paper), 0 2px 4px rgba(0, 0, 0, .5); }
 .card.on::after {
-  content: "Target"; position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%) rotate(-16deg);
+  content: attr(data-stamp); max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%) rotate(-16deg);
   padding: 1px 8px; border: 3px solid var(--stamp-red); border-radius: 4px; background: rgba(243, 239, 227, .55);
   color: var(--stamp-red); font: 900 15px/1.3 var(--display); letter-spacing: .12em; text-transform: uppercase;
 }
@@ -284,6 +335,7 @@ input[type=file] { display: none; }
 }
 .strip button canvas { width: 26px; height: 52px; image-rendering: pixelated; }
 .strip button.on { border-color: var(--gold-2); color: #fff3c4; background: #3c3125; }
+.strip button small { font-size: 9px; color: #9c8b66; max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .editor { display: grid; grid-template-columns: auto 230px minmax(0, 1fr); gap: 24px; align-items: start; }
 .lighttable { padding: 12px; border-radius: 6px; background: linear-gradient(180deg, #e9f1f2, #c7d6d8); box-shadow: 0 0 0 3px #7c8a8d, 0 8px 18px rgba(0, 0, 0, .35); }
@@ -292,6 +344,7 @@ input[type=file] { display: none; }
   background: repeating-conic-gradient(#cfd8da 0 25%, #b7c4c7 0 50%) 0 0 / 16px 16px;
 }
 .edit-wrap.dragging { cursor: grabbing; }
+.edit-wrap.static { cursor: default; }
 .edit-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #editCanvas.px { image-rendering: pixelated; }
 
@@ -316,18 +369,31 @@ input[type=file] { display: none; }
 .monitor-label { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 700 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #b7c0c5; }
 .led { width: 8px; height: 8px; border-radius: 50%; background: #48ff7a; box-shadow: 0 0 6px #48ff7a; }
 .monitor.off .led { background: #3b3f42; box-shadow: none; }
+.monitor-label .grow { flex: 1; }
+.calib { margin: 12px 0 0; padding: 8px 12px 10px; border: 1px solid rgba(42, 33, 22, .35); border-radius: 4px; background: rgba(255, 250, 235, .25); }
+.calib legend { padding: 0 6px; font: 900 italic 12px var(--display); text-transform: uppercase; letter-spacing: .06em; color: var(--ink); }
+.calib label { display: grid; grid-template-columns: 76px minmax(0, 1fr) 40px; gap: 8px; align-items: center; margin: 3px 0; font-size: 12px; color: var(--ink-soft); }
+.calib label:last-child { grid-template-columns: 76px minmax(0, 1fr); }
+.calib output { text-align: right; font: 700 11px var(--mono); color: var(--ink); }
+.calib select { padding: 2px 4px; border: 1px solid rgba(42, 33, 22, .45); border-radius: 2px; background: rgba(255, 252, 240, .7); font: 12px var(--typewriter); color: var(--ink); }
+.bodypick { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--ink-soft); }
+.bodypick select { padding: 3px 6px; border: 1px solid rgba(42, 33, 22, .45); border-radius: 2px; background: rgba(255, 252, 240, .7); font: 13px var(--typewriter); color: var(--ink); }
 .preview h3 { margin-top: 16px; }
-.texrow { display: flex; gap: 10px; align-items: flex-start; }
-.texrow canvas, .sides canvas { image-rendering: pixelated; background: #111; box-shadow: 0 0 0 3px var(--paper), 0 4px 8px rgba(0, 0, 0, .3); }
-#resultCanvas { width: 64px; height: 128px; }
-.sides { display: flex; gap: 10px; }
-.sides canvas { width: 64px; }
+.texlist { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.tex { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 4px 4px 2px; border: 2px solid transparent; border-radius: 3px; background: none; cursor: pointer; font: 11px/1.15 var(--typewriter); color: var(--ink); }
+.tex canvas { width: 48px; image-rendering: pixelated; background: #111; box-shadow: 0 0 0 3px var(--paper), 0 4px 8px rgba(0, 0, 0, .3); }
+.tex span { display: flex; flex-direction: column; align-items: center; }
+.tex small { font-size: 9px; color: var(--ink-soft); }
+.tex.on { border-color: var(--stamp-red); background: rgba(255, 250, 235, .35); }
 
 /* controls */
 .ctrls fieldset { margin: 0 0 14px; padding: 10px 14px 12px; border: 1px solid rgba(42, 33, 22, .35); border-radius: 4px; background: rgba(255, 250, 235, .25); }
 .ctrls legend { padding: 0 6px; font: 900 italic 13px var(--display); text-transform: uppercase; letter-spacing: .06em; color: var(--ink); }
 .ctrls label { display: grid; grid-template-columns: 118px minmax(0, 1fr) 46px; gap: 10px; align-items: center; margin: 3px 0; font-size: 13px; color: var(--ink-soft); }
 .ctrls output { text-align: right; font: 700 12px var(--mono); color: var(--ink); }
+.ctrls label.sel { grid-template-columns: 118px minmax(0, 1fr); }
+.ctrls legend small { font: 400 11px var(--typewriter); text-transform: none; letter-spacing: .02em; color: var(--ink-soft); }
+.ctrls fieldset:disabled { opacity: .45; }
 .ctrls .row { margin-top: 8px; }
 
 /* analog-stick sliders */
@@ -388,7 +454,7 @@ footer p { margin: 4px auto; max-width: 760px; }
 }
 @media (max-width: 720px) {
   .cam, .editor { grid-template-columns: 1fr; }
-  .polaroid.big { max-width: 220px; margin: 10px auto 0; }
+  .dossier { max-width: 320px; }
   .folder { padding: 22px 16px; }
 }
 @media (prefers-reduced-motion: reduce) {

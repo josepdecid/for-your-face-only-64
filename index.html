@@ -34,7 +34,8 @@
   <!-- FILE 02 -->
   <section class="folder locked" id="s2">
     <div class="tab">File 02</div>
-    <h2>Subject photograph <small>Your face</small></h2>
+    <h2>Subject photographs <small>Your face, and anyone else's</small></h2>
+    <div class="subjects" id="subjects"></div>
     <div class="cam">
       <div>
         <div class="stage" id="stage">
@@ -48,17 +49,32 @@
           <div class="count" id="count"></div>
         </div>
         <div class="row mt12">
+          <span class="seg" role="group" aria-label="Which photo to take">
+            <button id="takeFront" class="on" aria-pressed="true">Front</button><button id="takeSide" aria-pressed="false">Side (profile)</button>
+          </span>
           <button class="n64" id="camStart">Start camera</button>
           <button class="n64 a" data-key="A" id="camShoot" disabled>Take photo</button>
           <label class="n64" for="photoFile">Use an existing photo</label>
           <input type="file" id="photoFile" accept="image/*">
         </div>
-        <p class="hint">Face the camera straight on in even light. Put your eyes on the upper line, your mouth on the lower line, and your face inside the oval. There's a 3-second countdown.</p>
+        <p class="hint" id="camHint"></p>
       </div>
-      <figure class="polaroid big">
-        <canvas class="shot" id="shot" width="400" height="800"></canvas>
-        <figcaption>Subject</figcaption>
-      </figure>
+      <div class="dossier">
+        <label class="codename">Code name <input id="faceName" maxlength="18" autocomplete="off" spellcheck="false"></label>
+        <div class="shots">
+          <figure class="polaroid" data-side="front">
+            <canvas class="shot" width="400" height="800"></canvas>
+            <figcaption>Front</figcaption>
+            <button class="clear" title="Remove this photo" aria-label="Remove front photo">×</button>
+          </figure>
+          <figure class="polaroid" data-side="side">
+            <canvas class="shot" width="400" height="800"></canvas>
+            <figcaption>Side <small>optional</small></figcaption>
+            <button class="clear" title="Remove this photo" aria-label="Remove side photo">×</button>
+          </figure>
+        </div>
+        <button class="n64 small" id="faceDel">Remove subject</button>
+      </div>
     </div>
     <div class="status" id="photoStatus"></div>
   </section>
@@ -66,10 +82,13 @@
   <!-- FILE 03 -->
   <section class="folder locked" id="s3">
     <div class="tab">File 03</div>
-    <h2>Select targets <small>Who gets your face</small></h2>
-    <div class="row">
+    <h2>Select targets <small>Who gets which face</small></h2>
+    <div class="assign"><span>Assigning</span><div class="subjects compact" id="subjects3"></div></div>
+    <p class="hint">Click a character to give them the highlighted subject's face. Click again to remove it.</p>
+    <div class="row mt12">
       <button class="n64 small" id="selMain">All main characters</button>
       <button class="n64 small" id="selAll">Everyone</button>
+      <button class="n64 small" id="selRandom" title="Spread all subjects at random over every character">Random mix</button>
       <button class="n64 small" id="selNone">Clear</button>
     </div>
     <h3>Main &amp; multiplayer characters</h3>
@@ -95,28 +114,46 @@
           <button class="n64 small" id="ghostBtn" title="Hold to see the original face over yours">Hold: show original</button>
           <button class="n64 small" id="pxBtn">Pixel view</button>
         </div>
-        <p class="hint narrow">Drag to move. Scroll or use the slider to zoom. Hold <em>show original</em> to line your eyes and mouth up with the original's.</p>
+        <p class="hint narrow">Drag to move. Scroll or use the slider to zoom; hold Shift while scrolling to stretch wider or narrower, Alt to stretch taller or shorter. Hold <em>show original</em> to line your eyes and mouth up with the original's.</p>
       </div>
       <div class="col preview">
         <div class="monitor" id="monitor">
           <div class="screen"><canvas id="head3d" width="180" height="240"></canvas></div>
-          <div class="monitor-label"><span class="led"></span>Head model · drag to turn</div>
+          <div class="monitor-label"><span class="led"></span><span class="grow">Drag to turn</span>
+            <span class="seg tiny" role="group" aria-label="Preview view"><button id="viewHead" class="on" aria-pressed="true">Head</button><button id="viewFigure" aria-pressed="false">Figure</button></span>
+          </div>
         </div>
+        <fieldset class="calib">
+          <legend>Match the game</legend>
+          <label>Face wrap <input type="range" id="hWrap" min="30" max="80" step="1"><output id="hWrapo"></output></label>
+          <label>Head width <input type="range" id="hWidth" min="0.6" max="1" step="0.01"><output id="hWidtho"></output></label>
+          <label>Lighting <select id="hLight"><option value="1">Flat, like the game</option><option value="0">Shaded</option></select></label>
+        </fieldset>
+        <label class="bodypick" id="bodyPick" hidden>Preview body <select id="bodySel"></select></label>
         <h3>In-game textures</h3>
-        <div class="texrow">
-          <canvas id="resultCanvas" width="32" height="64"></canvas>
-          <div class="sides" id="sidesPreview"></div>
-        </div>
-        <p class="hint">The 3D head is an approximation of the game's model. The textures are exact.</p>
+        <div class="texlist" id="texList"></div>
+        <p class="hint">Click a texture to edit it. The head is a stand-in, not the game's model; the textures are exact. Compare with the game in an emulator and use “Match the game” to bring the two closer.</p>
       </div>
       <div class="col ctrls">
         <fieldset>
+          <legend>Texture</legend>
+          <label class="sel">Face <select id="faceSel"></select></label>
+          <label class="sel">Made from <select id="srcSel">
+            <option value="front">Front photo</option>
+            <option value="side">Side photo</option>
+            <option value="keep">Original, recoloured</option>
+          </select></label>
+          <p class="hint" id="srcHint"></p>
+        </fieldset>
+        <fieldset id="fsPhoto">
           <legend>Photo</legend>
           <label>Zoom <input type="range" id="tS" min="0.4" max="3" step="0.01"><output id="tSo"></output></label>
+          <label>Stretch wide <input type="range" id="tSx" min="0.6" max="1.6" step="0.01"><output id="tSxo"></output></label>
+          <label>Stretch tall <input type="range" id="tSy" min="0.6" max="1.6" step="0.01"><output id="tSyo"></output></label>
           <label>Rotate <input type="range" id="tR" min="-30" max="30" step="0.5"><output id="tRo"></output></label>
-          <div class="row"><button class="n64 small" id="flipBtn">Mirror</button><button class="n64 small" id="resetBtn">Reset</button><button class="n64 small" id="copyBtn">Use for all faces</button></div>
+          <div class="row"><button class="n64 small" id="flipBtn">Mirror</button><button class="n64 small" id="resetBtn">Reset</button><button class="n64 small" id="copyBtn" title="Copy this fit to every selected texture made from the same photo">Use for all</button></div>
         </fieldset>
-        <fieldset>
+        <fieldset id="fsBlend">
           <legend>Blend area</legend>
           <label>Width <input type="range" id="mRx" min="0.15" max="0.75" step="0.01"><output id="mRxo"></output></label>
           <label>Height <input type="range" id="mRy" min="0.1" max="0.6" step="0.01"><output id="mRyo"></output></label>
@@ -124,14 +161,14 @@
           <label>Edge softness <input type="range" id="mF" min="0.02" max="0.9" step="0.01"><output id="mFo"></output></label>
         </fieldset>
         <fieldset>
-          <legend>Colour</legend>
+          <legend>Colour <small>this subject</small></legend>
           <label>Brightness <input type="range" id="aB" min="-0.4" max="0.4" step="0.01"><output id="aBo"></output></label>
           <label>Contrast <input type="range" id="aC" min="-0.5" max="0.8" step="0.01"><output id="aCo"></output></label>
           <label>Saturation <input type="range" id="aSat" min="-1" max="1" step="0.01"><output id="aSato"></output></label>
           <label>Warmth <input type="range" id="aW" min="-1" max="1" step="0.01"><output id="aWo"></output></label>
           <label>Match character's tone <input type="range" id="aTone" min="0" max="1" step="0.01"><output id="aToneo"></output></label>
           <label>Recolour skin to mine <input type="range" id="aSkin" min="0" max="1" step="0.01"><output id="aSkino"></output></label>
-          <p class="hint">“Recolour skin to mine” shifts the character's remaining skin (ears, neck, sides of the head) towards your skin tone so the edges don't show. Set it to 0 to leave the side textures untouched.</p>
+          <p class="hint">“Recolour skin to mine” shifts the character's remaining skin (ears, neck, sides of the head) towards your skin tone so the edges don't show. Set it to 0 to leave textures made from the original untouched.</p>
         </fieldset>
       </div>
     </div>
