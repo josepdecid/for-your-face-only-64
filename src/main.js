@@ -11,9 +11,17 @@ const PREVIEW_SC = 4; // textures that aren't being edited are previewed at 4x
 // A subject is one person: a front photo, an optional side (profile) photo,
 // and their own colour settings, since each photo has its own lighting.
 let faceSeq = 0;
+const DEFAULT_ADJ = { b: 0, c: 0, sat: 0, w: 0, tone: 0.2, skin: 0.7 };
 function newFace() {
   const id = ++faceSeq;
-  return { id, name: `Subject ${id}`, front: null, side: null, adj: { b: 0, c: 0, sat: 0, w: 0, tone: 0.2, skin: 0.7 } };
+  return { id, name: `Subject ${id}`, front: null, side: null, adj: { ...DEFAULT_ADJ } };
+}
+// Progress is autosaved to localStorage (never the ROM: it is large and not ours to store).
+const STORE_KEY = 'fyfo64:state:v1';
+let restored = false, saveTimer = null, saveWarned = false;
+function scheduleSave() {
+  if (!restored) return;
+  clearTimeout(saveTimer); saveTimer = setTimeout(saveState, 300);
 }
 const firstFace = newFace();
 const S = {
@@ -94,6 +102,7 @@ function showHead(ch) {
 }
 
 function unlock(id) { $(id).classList.remove('locked'); }
+function lock(id) { $(id).classList.add('locked'); }
 function status(el, msg, kind) { el.textContent = msg; el.className = 'status' + (kind ? ' ' + kind : ''); }
 
 // ---------- step 1: ROM ----------
@@ -151,6 +160,7 @@ function faceThumb(face, w = 24, h = 48) {
 
 // The subject chips, in step 2 (with "New subject") and step 3 (to pick who you're assigning).
 function renderSubjects() {
+  scheduleSave();
   for (const [el, withAdd] of [[$('subjects'), true], [$('subjects3'), false]]) {
     el.innerHTML = '';
     for (const f of S.faces) {
@@ -194,7 +204,7 @@ function renderShots() {
 }
 
 function setShotSide(side) {
-  S.shotSide = side;
+  S.shotSide = side; scheduleSave();
   for (const [id, sd] of [['takeFront', 'front'], ['takeSide', 'side']]) {
     $(id).classList.toggle('on', sd === side); $(id).setAttribute('aria-pressed', sd === side);
   }
@@ -372,6 +382,7 @@ function buildGrids() {
   syncCards();
 }
 function syncCards() {
+  scheduleSave();
   const many = S.faces.length > 1;
   document.querySelectorAll('.card').forEach(c => {
     const ch = CHAR.get(c.dataset.name), f = charFace(ch);
@@ -490,6 +501,7 @@ function syncTextureFields() {
 }
 
 function refreshEditor() {
+  scheduleSave();
   if (!S.rom) return;
   const chars = selectedChars();
   if (!chars.some(c => c.name === S.curChar)) S.curChar = chars.length ? chars[0].name : null;
@@ -566,15 +578,20 @@ ghostBtn.addEventListener('pointerdown', ghostOn);
 $('pxBtn').onclick = () => { S.px = !S.px; $('pxBtn').textContent = S.px ? 'Smooth view' : 'Pixel view'; scheduleDraw(); };
 // Stand-in head shape, so the preview can be brought closer to what the game shows.
 const headShape = { ...HEAD_DEFAULTS };
-for (const [id, key, fmt] of [['hWrap', 'wrap', v => `±${v}°`], ['hWidth', 'width', v => Math.round(v * 100) + '%']]) {
-  $(id).value = headShape[key]; $(id + 'o').textContent = fmt(headShape[key]);
+const SHAPE_CTRL = [['hWrap', 'wrap', v => `±${v}°`], ['hWidth', 'width', v => Math.round(v * 100) + '%']];
+function syncHeadShapeUi() {
+  for (const [id, key, fmt] of SHAPE_CTRL) { $(id).value = headShape[key]; $(id + 'o').textContent = fmt(headShape[key]); }
+  $('hLight').value = String(headShape.flat);
+}
+syncHeadShapeUi();
+for (const [id, key, fmt] of SHAPE_CTRL) {
   $(id).addEventListener('input', ev => {
     headShape[key] = parseFloat(ev.target.value); $(id + 'o').textContent = fmt(headShape[key]);
     if (head) head.setHeadShape({ [key]: headShape[key] });
+    scheduleSave();
   });
 }
-$('hLight').value = String(headShape.flat);
-$('hLight').onchange = ev => { headShape.flat = +ev.target.value; if (head) head.setHeadShape({ flat: headShape.flat }); };
+$('hLight').onchange = ev => { headShape.flat = +ev.target.value; if (head) head.setHeadShape({ flat: headShape.flat }); scheduleSave(); };
 if (!head) for (const id of ['hWrap', 'hWidth', 'hLight']) $(id).disabled = true;
 
 // drag & zoom on the editor
@@ -607,7 +624,7 @@ wrap.addEventListener('wheel', ev => {
 }, { passive: false });
 
 let drawPending = false;
-function scheduleDraw() { if (!drawPending) { drawPending = true; requestAnimationFrame(() => { drawPending = false; drawEditor(); }); } }
+function scheduleDraw() { scheduleSave(); if (!drawPending) { drawPending = true; requestAnimationFrame(() => { drawPending = false; drawEditor(); }); } }
 
 // --- compositing ---
 function adjustPx(r, g, b, A, ratio) {
@@ -816,5 +833,88 @@ $('buildBtn').onclick = async () => {
   } finally { btn.disabled = false; }
 };
 
-renderSubjects(); setShotSide('front');
-window.addEventListener('pagehide', () => { if (stream) stopCamera(); });
+// ---------- saved progress ----------
+const photoUrls = new WeakMap(); // encoding a photo is slow, so only do it once per canvas
+function photoUrl(c) {
+  if (!c) return null;
+  let u = photoUrls.get(c);
+  if (!u) { u = c.toDataURL('image/jpeg', 0.9); photoUrls.set(c, u); }
+  return u;
+}
+function saveState() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (!restored) return;
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({
+      v: 1,
+      faces: S.faces.map(f => ({ id: f.id, name: f.name, adj: f.adj, front: photoUrl(f.front), side: photoUrl(f.side) })),
+      active: S.active, shotSide: S.shotSide,
+      assign: [...S.assign], src: [...S.src], fits: [...S.fits],
+      curChar: S.curChar, current: S.current, px: S.px, headShape,
+    }));
+    saveWarned = false;
+  } catch (e) {
+    if (!saveWarned) { saveWarned = true; status($('photoStatus'), 'Could not autosave your progress (browser storage is full or disabled).', 'warn'); }
+  }
+}
+function loadPhoto(url) {
+  return new Promise(resolve => {
+    if (!url) return resolve(null);
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = 400; c.height = 800;
+      c.getContext('2d').drawImage(img, 0, 0, 400, 800);
+      photoUrls.set(c, url);
+      resolve(c);
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+async function restoreState() {
+  let d;
+  try { d = JSON.parse(localStorage.getItem(STORE_KEY)); } catch { return; }
+  if (!d || d.v !== 1 || !Array.isArray(d.faces) || !d.faces.length) return;
+  try {
+    const faces = await Promise.all(d.faces.map(async f => ({
+      id: f.id, name: String(f.name), adj: { ...DEFAULT_ADJ, ...f.adj },
+      front: await loadPhoto(f.front), side: await loadPhoto(f.side),
+    })));
+    S.faces = faces;
+    faceSeq = Math.max(...faces.map(f => f.id));
+    S.active = faces.some(f => f.id === d.active) ? d.active : faces[0].id;
+    S.shotSide = d.shotSide === 'side' ? 'side' : 'front';
+    S.assign = new Map((d.assign || []).filter(([n, id]) => CHAR.has(n) && faceById(id)));
+    S.src = new Map(d.src || []);
+    S.fits = new Map((d.fits || []).filter(([k]) => faceById(+k.split(':')[0])));
+    S.curChar = d.curChar ?? null; S.current = d.current ?? null;
+    S.px = !!d.px; $('pxBtn').textContent = S.px ? 'Smooth view' : 'Pixel view';
+    Object.assign(headShape, d.headShape);
+    syncHeadShapeUi();
+    if (head) head.setHeadShape({ ...headShape });
+  } catch (e) { console.warn('Could not restore saved progress:', e); }
+}
+
+$('clearAll').onclick = () => {
+  if (!confirm('Clear all saved progress? This removes every subject, photo, target and edit.')) return;
+  clearTimeout(saveTimer); saveTimer = null;
+  try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ }
+  if (stream) stopCamera();
+  faceSeq = 0;
+  const f = newFace();
+  S.faces = [f]; S.active = f.id; S.assign = new Map([['James Bond', f.id]]);
+  S.src.clear(); S.fits.clear(); S.curChar = null; S.current = null;
+  S.px = false; $('pxBtn').textContent = 'Pixel view';
+  Object.assign(headShape, HEAD_DEFAULTS); syncHeadShapeUi();
+  if (head) head.setHeadShape({ ...headShape });
+  setShotSide('front'); renderSubjects(); syncCards(); syncFaceSelect();
+  if (S.rom) { lock('s4'); lock('s5'); refreshEditor(); }
+  status($('photoStatus'), 'All saved progress cleared.', 'ok');
+};
+
+restoreState().finally(() => {
+  restored = true;
+  renderSubjects(); setShotSide(S.shotSide); syncCards();
+  if (S.rom) { if (S.faces.some(hasPhoto)) { unlock('s4'); unlock('s5'); } refreshEditor(); }
+});
+window.addEventListener('pagehide', () => { saveState(); if (stream) stopCamera(); });
