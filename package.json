@@ -1,0 +1,16 @@
+{
+  "name": "for-your-face-only-64",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Put your own face on the characters of your GoldenEye 007 (N64, US) ROM, entirely in the browser.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
+  }
+}

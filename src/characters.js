@@ -1,0 +1,53 @@
+// Face texture table for GoldenEye 007 (US v1.0, SHA-1 below).
+// Only ids, ROM offsets and slot sizes live here; every texture is read from the user's own ROM.
+
+export const GE = {
+  // SHA-1 of the unmodified US v1.0 ROM (big-endian .z64)
+  sha1: 'abe01e4aeb033b6c0836819f549c791b26cfde83',
+  // Each texture: [imageId, romOffset, slotSize, width, height].
+  // Offsets are into the ROM's global image bank; textures are referenced by id from the head/body model files.
+  chars: [
+  {name:"James Bond", group:'main', front:[[0x7d3,11635104,2340,32,64]], sides:[[0x7d4,11637444,2066,32,64],[0x7da,11642112,1896,32,64]]},
+  {name:"James Bond (alt head)", group:'main', front:[[0x658,11120405,2144,32,64],[0x659,11122549,2170,32,64]], sides:[[0x65a,11124719,1788,32,64]]},
+  {name:"Natalya", group:'main', front:[[0x764,11486101,2572,32,64],[0x765,11488673,1548,32,32],[0x766,11490221,1520,32,32]], sides:[]},
+  {name:"Trevelyan", group:'main', front:[[0x7f8,11666951,2304,32,64]], sides:[[0x7f9,11669255,2036,32,64],[0x7fc,11671994,1370,32,32]]},
+  {name:"Xenia", group:'main', front:[[0x81d,11709096,2478,32,64]], sides:[[0x81e,11711574,1960,32,64],[0x81f,11713534,2226,32,64]]},
+  {name:"Ourumov", group:'main', front:[[0x78b,11535792,2249,32,64]], sides:[[0x78e,11540817,2037,32,64],[0x78d,11538713,2104,32,64]]},
+  {name:"Boris", group:'main', front:[[0x675,11150061,2474,32,64]], sides:[[0x681,11168032,2358,32,64],[0x67d,11162343,2385,32,64]]},
+  {name:"Valentin", group:'main', front:[[0x7ff,11674706,2372,32,64]], sides:[[0x806,11682560,1963,32,64],[0x805,11680822,1738,32,64]]},
+  {name:"Mishkin", group:'main', front:[[0x74e,11454397,2472,32,64]], sides:[[0x74c,11449764,2255,32,64],[0x74d,11452019,2378,32,64]]},
+  {name:"Jaws", group:'main', front:[[0x70b,11343573,2080,32,64],[0x70c,11345653,2209,32,64],[0x70a,11341299,2274,32,64]], sides:[[0x70d,11347862,2106,32,64]]},
+  {name:"Mayday", group:'main', front:[[0x741,11436173,2369,32,64]], sides:[[0x743,11440273,2116,32,64],[0x742,11438542,1731,32,64]]},
+  {name:"Oddjob", group:'main', front:[[0x780,11520110,2212,32,64]], sides:[[0x77e,11517300,1399,32,32],[0x77f,11518699,1411,32,32]]},
+  {name:"Baron Samedi", group:'main', front:[[0x621,11068449,2537,32,64]], sides:[[0x623,11073200,2408,32,64],[0x622,11070986,2214,32,64]]},
+  {name:"Alan", group:'generic', front:[[0x618,11056223,2535,32,64]], sides:[[0x619,11058758,2524,32,64],[0x61a,11061282,2498,32,64]]},
+  {name:"Head B", group:'generic', front:[[0x60d,11035771,2193,32,64]], sides:[[0x60f,11039848,2268,32,64],[0x60e,11037964,1884,32,64]]},
+  {name:"Karl / Biker", group:'generic', front:[[0x724,11390612,2313,32,64]], sides:[[0x723,11388207,2405,32,64],[0x722,11385806,2401,32,64]]},
+  {name:"Chris", group:'generic', front:[[0x695,11198956,2494,32,64]], sides:[[0x696,11201450,1647,32,64],[0x697,11203097,1553,32,64]]},
+  {name:"Dave", group:'generic', front:[[0x6be,11250198,2514,32,64]], sides:[[0x6bf,11252712,2483,32,64],[0x6c0,11255195,2448,32,64]]},
+  {name:"Des", group:'generic', front:[[0x6ba,11243261,2371,32,64]], sides:[[0x6bc,11247875,2311,32,64],[0x6bb,11245632,2243,32,64]]},
+  {name:"Duncan", group:'generic', front:[[0x612,11046834,2416,32,64]], sides:[[0x610,11042116,2378,32,64],[0x611,11044494,2340,32,64]]},
+  {name:"Dwayne", group:'generic', front:[[0x6c5,11261842,2099,32,64]], sides:[[0x6c6,11263941,2025,32,64]]},
+  {name:"Graham", group:'generic', front:[[0x6e3,11295516,2404,32,64]], sides:[[0x6e5,11300156,2280,32,64],[0x6e4,11297920,2236,32,64],[0x6e2,11293890,1626,32,64]]},
+  {name:"Grant", group:'generic', front:[[0x6e6,11302436,2538,32,64]], sides:[[0x6e8,11307449,2485,32,64],[0x6e7,11304974,2475,32,64]]},
+  {name:"Jim", group:'generic', front:[[0x716,11356147,2572,32,64]], sides:[[0x717,11358719,2531,32,64],[0x718,11361250,2537,32,64]]},
+  {name:"Joe 2", group:'generic', front:[[0x9cb,12167347,2491,32,64]], sides:[[0x9ca,12164904,2443,32,64],[0x9cc,12169838,2459,32,64]]},
+  {name:"Joe", group:'generic', front:[[0x71c,11371043,2529,32,64]], sides:[[0x71e,11375917,2376,32,64],[0x71d,11373572,2345,32,64]]},
+  {name:"Joel", group:'generic', front:[[0x71f,11378293,2536,32,64]], sides:[[0x720,11380829,2509,32,64],[0x721,11383338,2468,32,64]]},
+  {name:"Ken", group:'generic', front:[[0xa78,12455491,2270,32,64]], sides:[[0x9c8,12160344,2220,32,64],[0x9c9,12162564,2340,32,64]]},
+  {name:"Lee", group:'generic', front:[[0x729,11395620,2521,32,64]], sides:[[0x72a,11398141,2309,32,64],[0x72b,11400450,2344,32,64]]},
+  {name:"Mandy", group:'generic', front:[[0x734,11407656,2137,32,64]], sides:[[0x735,11409793,2207,32,64],[0x736,11412000,2024,32,64]]},
+  {name:"Marion", group:'generic', front:[[0x737,11414024,2470,32,64]], sides:[[0x739,11418715,2239,32,64],[0x738,11416494,2221,32,64]]},
+  {name:"Mark", group:'generic', front:[[0x73a,11420954,2345,32,64]], sides:[[0x73c,11425692,2363,32,64],[0x73b,11423299,2393,32,64]]},
+  {name:"Martin", group:'generic', front:[[0x73f,11432575,2355,32,64]], sides:[[0x73e,11430343,2232,32,64],[0x73d,11428055,2288,32,64]]},
+  {name:"Neil", group:'generic', front:[[0x773,11503174,2354,32,64]], sides:[[0x774,11505528,2253,32,64],[0x775,11507781,2254,32,64]]},
+  {name:"Pete", group:'generic', front:[[0x799,11556586,2454,32,64]], sides:[[0x798,11554125,2461,32,64],[0x797,11551711,2414,32,64]]},
+  {name:"Robin", group:'generic', front:[[0x7b2,11585456,2442,32,64]], sides:[[0x7b3,11587898,2315,32,64],[0x7b4,11590213,2501,32,64]]},
+  {name:"Sally", group:'generic', front:[[0x7b5,11592714,2275,32,64]], sides:[[0x7b7,11597366,2319,32,64],[0x7b6,11594989,2377,32,64]]},
+  {name:"Scott", group:'generic', front:[[0x7b8,11599685,2572,32,64]], sides:[[0x7ba,11604657,2396,32,64],[0x7b9,11602257,2400,32,64]]},
+  {name:"Shaun", group:'generic', front:[[0x692,11191843,2444,32,64]], sides:[[0x694,11196623,2333,32,64],[0x693,11194287,2336,32,64]]},
+  {name:"Steve E", group:'generic', front:[[0x7cd,11621098,2456,32,64]], sides:[[0x7ce,11623554,2487,32,64],[0x7cf,11626041,2413,32,64]]},
+  {name:"Steve H", group:'generic', front:[[0x7d0,11628454,2236,32,64]], sides:[[0x7d1,11630690,2234,32,64],[0x7d2,11632924,2180,32,64]]},
+  {name:"Vivien", group:'generic', front:[[0x808,11685490,2418,32,64]], sides:[]},
+  ],
+};

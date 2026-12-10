@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>For Your Face Only 64 — face-map your own N64 ROM</title>
+</head>
+<body>
+<div class="world" aria-hidden="true"><div class="floor"></div></div>
+
+<div class="banner" role="note">
+  <span>Top secret</span><span>Eyes only</span><span>This terminal is offline. Nothing leaves this tab.</span>
+</div>
+
+<main>
+  <header class="title">
+    <p class="kicker">Section 64 · Face-mapping division · Dossier FYFO-64</p>
+    <h1><span class="t1"><span class="gold">For Your Face</span></span><span class="t2"><span class="gold">Only</span> <span class="red">64</span></span></h1>
+    <p class="brief"><strong>Objective:</strong> put your own face on the agents in your copy of GoldenEye&nbsp;007 for the N64 (US release). Photograph the subject, line up the disguise, and extract a patched ROM. No data leaves this tab.</p>
+  </header>
+
+  <!-- FILE 01 -->
+  <section class="folder" id="s1">
+    <div class="tab">File 01</div>
+    <h2>Insert cartridge <small>Your ROM</small></h2>
+    <label class="slot" id="drop">
+      <span class="cart" aria-hidden="true"><i></i></span>
+      <span class="slot-text"><b>Drop your ROM here</b> or click to choose it<br><small>.z64 · .v64 · .n64, US v1.0 release</small></span>
+      <input type="file" id="romFile" accept=".z64,.v64,.n64,.rom,.bin">
+    </label>
+    <div class="status" id="romStatus"></div>
+  </section>
+
+  <!-- FILE 02 -->
+  <section class="folder locked" id="s2">
+    <div class="tab">File 02</div>
+    <h2>Subject photograph <small>Your face</small></h2>
+    <div class="cam">
+      <div>
+        <div class="stage" id="stage">
+          <video id="video" playsinline muted></video>
+          <canvas id="guide"></canvas>
+          <div class="hud" aria-hidden="true">
+            <span class="rec">● REC</span><span class="camid">CAM 64 · SUBJECT</span>
+            <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+          </div>
+          <div class="placeholder" id="camPlaceholder"><span>Camera offline</span><small>The camera is used only inside this tab and turns off as soon as the photo is taken.</small></div>
+          <div class="count" id="count"></div>
+        </div>
+        <div class="row mt12">
+          <button class="n64" id="camStart">Start camera</button>
+          <button class="n64 a" data-key="A" id="camShoot" disabled>Take photo</button>
+          <label class="n64" for="photoFile">Use an existing photo</label>
+          <input type="file" id="photoFile" accept="image/*">
+        </div>
+        <p class="hint">Face the camera straight on in even light. Put your eyes on the upper line, your mouth on the lower line, and your face inside the oval. There's a 3-second countdown.</p>
+      </div>
+      <figure class="polaroid big">
+        <canvas class="shot" id="shot" width="400" height="800"></canvas>
+        <figcaption>Subject</figcaption>
+      </figure>
+    </div>
+    <div class="status" id="photoStatus"></div>
+  </section>
+
+  <!-- FILE 03 -->
+  <section class="folder locked" id="s3">
+    <div class="tab">File 03</div>
+    <h2>Select targets <small>Who gets your face</small></h2>
+    <div class="row">
+      <button class="n64 small" id="selMain">All main characters</button>
+      <button class="n64 small" id="selAll">Everyone</button>
+      <button class="n64 small" id="selNone">Clear</button>
+    </div>
+    <h3>Main &amp; multiplayer characters</h3>
+    <div class="grid" id="gridMain"></div>
+    <h3>Generic heads: guards, scientists, civilians</h3>
+    <div class="grid" id="gridGeneric"></div>
+  </section>
+
+  <!-- FILE 04 -->
+  <section class="folder locked" id="s4">
+    <div class="tab">File 04</div>
+    <h2>Disguise lab <small>Fine-tune the fit</small></h2>
+    <div class="strip" id="tabs"></div>
+    <div class="editor">
+      <div class="col">
+        <div class="lighttable">
+          <div class="edit-wrap" id="editWrap">
+            <canvas id="editCanvas" width="256" height="512"></canvas>
+            <canvas id="editOverlay" width="256" height="512"></canvas>
+          </div>
+        </div>
+        <div class="row mt8">
+          <button class="n64 small" id="ghostBtn" title="Hold to see the original face over yours">Hold: show original</button>
+          <button class="n64 small" id="pxBtn">Pixel view</button>
+        </div>
+        <p class="hint narrow">Drag to move. Scroll or use the slider to zoom. Hold <em>show original</em> to line your eyes and mouth up with the original's.</p>
+      </div>
+      <div class="col preview">
+        <div class="monitor" id="monitor">
+          <div class="screen"><canvas id="head3d" width="180" height="240"></canvas></div>
+          <div class="monitor-label"><span class="led"></span>Head model · drag to turn</div>
+        </div>
+        <h3>In-game textures</h3>
+        <div class="texrow">
+          <canvas id="resultCanvas" width="32" height="64"></canvas>
+          <div class="sides" id="sidesPreview"></div>
+        </div>
+        <p class="hint">The 3D head is an approximation of the game's model. The textures are exact.</p>
+      </div>
+      <div class="col ctrls">
+        <fieldset>
+          <legend>Photo</legend>
+          <label>Zoom <input type="range" id="tS" min="0.4" max="3" step="0.01"><output id="tSo"></output></label>
+          <label>Rotate <input type="range" id="tR" min="-30" max="30" step="0.5"><output id="tRo"></output></label>
+          <div class="row"><button class="n64 small" id="flipBtn">Mirror</button><button class="n64 small" id="resetBtn">Reset</button><button class="n64 small" id="copyBtn">Use for all faces</button></div>
+        </fieldset>
+        <fieldset>
+          <legend>Blend area</legend>
+          <label>Width <input type="range" id="mRx" min="0.15" max="0.75" step="0.01"><output id="mRxo"></output></label>
+          <label>Height <input type="range" id="mRy" min="0.1" max="0.6" step="0.01"><output id="mRyo"></output></label>
+          <label>Vertical position <input type="range" id="mCy" min="0.2" max="0.8" step="0.01"><output id="mCyo"></output></label>
+          <label>Edge softness <input type="range" id="mF" min="0.02" max="0.9" step="0.01"><output id="mFo"></output></label>
+        </fieldset>
+        <fieldset>
+          <legend>Colour</legend>
+          <label>Brightness <input type="range" id="aB" min="-0.4" max="0.4" step="0.01"><output id="aBo"></output></label>
+          <label>Contrast <input type="range" id="aC" min="-0.5" max="0.8" step="0.01"><output id="aCo"></output></label>
+          <label>Saturation <input type="range" id="aSat" min="-1" max="1" step="0.01"><output id="aSato"></output></label>
+          <label>Warmth <input type="range" id="aW" min="-1" max="1" step="0.01"><output id="aWo"></output></label>
+          <label>Match character's tone <input type="range" id="aTone" min="0" max="1" step="0.01"><output id="aToneo"></output></label>
+          <label>Recolour skin to mine <input type="range" id="aSkin" min="0" max="1" step="0.01"><output id="aSkino"></output></label>
+          <p class="hint">“Recolour skin to mine” shifts the character's remaining skin (ears, neck, sides of the head) towards your skin tone so the edges don't show. Set it to 0 to leave the side textures untouched.</p>
+        </fieldset>
+      </div>
+    </div>
+  </section>
+
+  <!-- FILE 05 -->
+  <section class="folder locked" id="s5">
+    <div class="tab">File 05</div>
+    <h2>Extraction <small>Build the patched ROM</small></h2>
+    <div class="row">
+      <button class="n64 a" data-key="A" id="buildBtn">Build patched ROM</button>
+      <a class="n64 start" data-key="START" id="dlLink" hidden>Download</a>
+    </div>
+    <div class="status" id="buildStatus"></div>
+    <div class="lcd"><div class="log" id="log"></div></div>
+  </section>
+
+  <footer>
+    <p>Works with the US (NTSC) v1.0 GoldenEye&nbsp;007 ROM, including copies you have already patched here. Only the face texture slots are rewritten, each within its original size, so no other game data moves.</p>
+    <p>Bring your own legally obtained ROM. This page contains no game data and is not affiliated with any rights holder.</p>
+  </footer>
+</main>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
