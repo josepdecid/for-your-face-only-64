@@ -8,7 +8,7 @@ const CSP = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
-  'img-src data: blob:',
+  "img-src 'self' data: blob:",
   'media-src blob: mediastream:',
   "connect-src 'none'",
   "form-action 'none'",
