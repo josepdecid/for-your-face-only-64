@@ -121,10 +121,9 @@ function perspective(fovy, aspect, near, far) {
   return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
 }
 
-// Camera: what to look at, how far away, and the auto-turn swing. `model` overrides
-// it for the game's own heads, which are taller than the stand-in once hair and
-// hats are counted.
-const VIEW = { focusY: 0, dist: 5.2, swing: 1.25, fog: [4.4, 1.6], model: { focusY: 0.15, dist: 6.5, fog: [5.7, 2] } };
+// Camera: what to look at and how far away. `model` overrides it for the game's
+// own heads, which are taller than the stand-in once hair and hats are counted.
+const VIEW = { focusY: 0, dist: 5.2, fog: [4.4, 1.6], model: { focusY: 0.15, dist: 6.5, fog: [5.7, 2] } };
 
 export function createHeadPreview(canvas) {
   const gl = canvas.getContext('webgl', { antialias: false, alpha: true, premultipliedAlpha: true });
@@ -183,11 +182,10 @@ export function createHeadPreview(canvas) {
   const solid = rgb => { const t = gl.createTexture(); upload(t, { w: 1, h: 1, rgba: new Uint8Array([...rgb, 255]) }); return t; };
   const plainTex = solid([96, 90, 86]);  // for a part whose texture was not given
 
-  let yaw = 0, pitch = -0.08, hasTex = false, visible = true, dragging = null, idleSince = 0, cam = VIEW;
-  const t0 = performance.now();
+  let yaw = 0, pitch = -0.08, hasTex = false, visible = true, dragging = null, cam = VIEW;
 
-  function frame(now) {
-    if (visible && hasTex) draw(now);
+  function frame() {
+    if (visible && hasTex) draw();
     requestAnimationFrame(frame);
   }
   function drawMesh(m, tex, model, viewProj, cull, isModel = false) {
@@ -204,14 +202,8 @@ export function createHeadPreview(canvas) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.idx);
     gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
   }
-  function draw(now) {
-    const t = (now - t0) / 1000;
+  function draw() {
     const view = modelParts.length ? { ...cam, ...cam.model } : cam;
-    if (!dragging && now - idleSince > 1500) {
-      // Swing left and right so both sides of the head come into view.
-      const target = Math.sin(t * 0.7) * view.swing;
-      yaw += (target - yaw) * 0.06;
-    }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -233,7 +225,7 @@ export function createHeadPreview(canvas) {
   // Drag to turn the head.
   canvas.addEventListener('pointerdown', ev => { dragging = { x: ev.clientX, yaw }; canvas.setPointerCapture(ev.pointerId); });
   canvas.addEventListener('pointermove', ev => { if (dragging) yaw = dragging.yaw + (ev.clientX - dragging.x) * 0.012; });
-  const end = () => { dragging = null; idleSince = performance.now(); };
+  const end = () => { dragging = null; };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
 
