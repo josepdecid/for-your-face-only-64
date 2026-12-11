@@ -102,6 +102,9 @@ main { position: relative; z-index: 1; max-width: 1120px; margin: 0 auto; paddin
   border: 1px dashed rgba(143, 184, 176, .4); background: rgba(5, 12, 14, .55);
 }
 .brief strong { color: var(--gold-2); letter-spacing: .08em; text-transform: uppercase; }
+.links { margin: 18px 0 0; }
+.links .n64 { gap: 8px; }
+.links .gh { flex: none; }
 
 /* ---------- mission folders ---------- */
 .folder {
